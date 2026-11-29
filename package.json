@@ -1,0 +1,21 @@
+{
+  "name": "luna-codi-vercel-ready",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/local-dev.ts",
+    "typecheck": "tsc --noEmit",
+    "test:core": "node tests/core-verification.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "@neondatabase/serverless": "^0.10.4",
+    "hono": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

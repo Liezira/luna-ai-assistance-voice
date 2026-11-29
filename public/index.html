@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0f172a">
+<title>Luna Solo Studio</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #111827; --surface: #1e293b; --border: #334155;
+    --ink: #f8fafc; --mute: #94a3b8; --accent: #3b82f6; --amber: #f59e0b; --green: #10b981; --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); min-height: 100dvh; display: flex; flex-direction: column; }
+  header { height: 56px; padding: 0 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .moon { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+  .moon.listening { background: var(--amber); }
+  .btn { background: transparent; color: var(--ink); border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; min-height: 40px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn-green { background: var(--green); border-color: var(--green); color: #052e16; font-weight: 600; }
+  #loginGate { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .login-box { width: 100%; max-width: 340px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  .layout { flex: 1; display: none; overflow: hidden; }
+  .layout.active { display: flex; }
+  main { flex: 1; display: flex; flex-direction: column; max-width: 760px; margin: 0 auto; width: 100%; min-width: 0; }
+  #chat { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 88%; padding: 12px 15px; border-radius: 14px; line-height: 1.5; font-size: 15px; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+  .msg.luna { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); }
+  .meta { font-size: 12px; color: var(--mute); margin-top: 6px; font-family: ui-monospace, monospace; }
+  .composer { padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; }
+  .ptt { width: 48px; height: 48px; border-radius: 50%; border: none; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+  .ptt.active { background: var(--amber); color: #111827; }
+  input { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); color: var(--ink); padding: 12px; border-radius: 10px; font-size: 15px; }
+  aside { width: 320px; border-left: 1px solid var(--border); background: var(--panel); padding: 16px; overflow-y: auto; display: none; }
+  aside.open { display: block; }
+  @media (max-width: 760px) { aside.open { position: fixed; inset: 56px 0 0 0; width: 100%; z-index: 20; } }
+  .sec-label { font-size: 12px; color: var(--mute); text-transform: uppercase; margin: 16px 0 8px; }
+  .box { padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; font-size: 13px; background: var(--surface); }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="moon" class="moon"></span>
+      <span>Luna Studio</span>
+      <span id="voiceState" style="font-size:12px;color:var(--mute);font-weight:400;">idle</span>
+    </div>
+    <button id="drawerBtn" class="btn" style="display:none;">Drawer</button>
+  </header>
+
+  <section id="loginGate">
+    <div class="login-box">
+      <h2 style="font-size:18px;">Masuk Owner Luna</h2>
+      <p style="font-size:13px;color:var(--mute);">Lindungi API key dan perintah Codi kamu dengan PIN owner.</p>
+      <input id="pinInput" type="password" placeholder="Masukkan OWNER_PIN" />
+      <button id="loginBtn" class="btn btn-primary">Masuk</button>
+      <div id="loginErr" style="font-size:13px;color:#fca5a5;"></div>
+    </div>
+  </section>
+
+  <div id="appLayout" class="layout">
+    <main>
+      <div id="chat">
+        <div class="msg luna">Halo, aku Luna. Tekan Mic untuk bicara dari HP atau ketik perintah ke Codi, Nia, Ayling, Izumi, dan Akari.</div>
+      </div>
+      <div class="composer">
+        <button id="pttBtn" class="ptt">Mic</button>
+        <input id="textInput" type="text" placeholder="Perintah ke Luna atau Codi..." />
+        <button id="sendBtn" class="btn btn-primary">Kirim</button>
+      </div>
+    </main>
+
+    <aside id="drawer">
+      <div class="sec-label">API Key Google AI Studio (Terenkripsi)</div>
+      <div class="box">
+        <div id="keyStatus" style="margin-bottom:8px;">Memuat...</div>
+        <input id="newKeyInput" type="password" placeholder="Tempel API key baru..." style="width:100%;margin-bottom:8px;" />
+        <button id="saveKeyBtn" class="btn btn-green" style="width:100%;">Validasi &amp; Simpan Key</button>
+        <div id="keyMsg" style="font-size:12px;color:var(--mute);margin-top:6px;"></div>
+      </div>
+
+      <div class="sec-label">Budget Cost Guard</div>
+      <div id="budgetBox" class="box">Memuat...</div>
+
+      <div class="sec-label">Approvals &amp; Jobs Codi</div>
+      <div id="approvalsBox"></div>
+      <div id="jobsBox" class="box">Belum ada job.</div>
+    </aside>
+  </div>
+
+<script>
+  const API = "/api/v1";
+  const loginGate = document.getElementById("loginGate");
+  const appLayout = document.getElementById("appLayout");
+  const drawer = document.getElementById("drawer");
+  const drawerBtn = document.getElementById("drawerBtn");
+  const chat = document.getElementById("chat");
+  const input = document.getElementById("textInput");
+  const moon = document.getElementById("moon");
+  const voiceState = document.getElementById("voiceState");
+  const pttBtn = document.getElementById("pttBtn");
+
+  async function checkAuth() {
+    const res = await fetch(`${API}/auth/me`);
+    const data = await res.json();
+    if (data.authenticated) {
+      loginGate.style.display = "none";
+      appLayout.classList.add("active");
+      drawerBtn.style.display = "inline-block";
+      refreshDrawer();
+    }
+  }
+
+  document.getElementById("loginBtn").onclick = async () => {
+    const pin = document.getElementById("pinInput").value;
+    const res = await fetch(`${API}/auth/login`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin })
+    });
+    if (res.ok) { checkAuth(); } else { document.getElementById("loginErr").textContent = "PIN salah."; }
+  };
+
+  drawerBtn.onclick = () => { drawer.classList.toggle("open"); refreshDrawer(); };
+
+  function addMsg(role, text, metaText) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+    el.textContent = text;
+    if (metaText) {
+      const m = document.createElement("div");
+      m.className = "meta";
+      m.textContent = metaText;
+      el.appendChild(m);
+    }
+    chat.appendChild(el);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  async function sendText() {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    addMsg("user", text);
+    voiceState.textContent = "thinking";
+    try {
+      const res = await fetch(`${API}/chat`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text })
+      });
+      const data = await res.json();
+      const meta = data.meta ? `model: ${data.meta.modelId} | skills: ${(data.meta.loadedSkills || []).join(",") || "none"} | hemat ~${data.meta.tokensSaved || 0} token` : "";
+      addMsg("luna", data.reply || data.error, meta);
+      refreshDrawer();
+    } finally { voiceState.textContent = "idle"; }
+  }
+
+  document.getElementById("sendBtn").onclick = sendText;
+  input.onkeydown = (e) => { if (e.key === "Enter") sendText(); };
+
+  document.getElementById("saveKeyBtn").onclick = async () => {
+    const apiKey = document.getElementById("newKeyInput").value.trim();
+    const msg = document.getElementById("keyMsg");
+    msg.textContent = "Memvalidasi key ke Google AI Studio...";
+    const res = await fetch(`${API}/settings/api-key`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      document.getElementById("newKeyInput").value = "";
+      msg.textContent = `Tersimpan & terenkripsi (${data.masked}).`;
+      refreshDrawer();
+    } else {
+      msg.textContent = data.error || "Gagal menyimpan key.";
+    }
+  };
+
+  async function decide(id, decision, digest) {
+    await fetch(`${API}/approvals/${id}/decide`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision, expectedPayloadDigest: digest })
+    });
+    refreshDrawer();
+  }
+
+  async function refreshDrawer() {
+    try {
+      const [s, t, a] = await Promise.all([
+        fetch(`${API}/settings/status`).then((r) => r.json()),
+        fetch(`${API}/tasks`).then((r) => r.json()),
+        fetch(`${API}/approvals`).then((r) => r.json())
+      ]);
+      document.getElementById("keyStatus").textContent = `Key aktif: ${s.apiKey.masked} (${s.apiKey.status})`;
+      document.getElementById("budgetBox").textContent = `Harian: Rp${s.budget.dailySpentIdr}/${s.budget.dailyCapIdr} | Bulanan: Rp${s.budget.monthlySpentIdr}/${s.budget.monthlyCapIdr}`;
+      document.getElementById("jobsBox").textContent = (t.tasks || []).length
+        ? t.tasks.map((x) => `[${x.status}] ${x.feature_branch}`).join(" | ")
+        : "Belum ada job Codi.";
+      const box = document.getElementById("approvalsBox");
+      box.innerHTML = "";
+      (a.approvals || []).filter((x) => x.status === "pending").forEach((x) => {
+        const div = document.createElement("div");
+        div.className = "box";
+        div.innerHTML = `<strong>${x.title}</strong><div style="margin:6px 0;color:#cbd5e1;">${x.preview_summary}</div>`;
+        const b1 = document.createElement("button");
+        b1.className = "btn btn-green";
+        b1.textContent = "Approve";
+        b1.onclick = () => decide(x.id, "approved", x.payload_digest);
+        const b2 = document.createElement("button");
+        b2.className = "btn";
+        b2.style.marginLeft = "8px";
+        b2.textContent = "Tolak";
+        b2.onclick = () => decide(x.id, "rejected", x.payload_digest);
+        div.append(b1, b2);
+        box.appendChild(div);
+      });
+    } catch {}
+  }
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRec) {
+    const rec = new SpeechRec();
+    rec.lang = "id-ID";
+    rec.onstart = () => { moon.classList.add("listening"); pttBtn.classList.add("active"); voiceState.textContent = "listening"; };
+    rec.onend = () => { moon.classList.remove("listening"); pttBtn.classList.remove("active"); voiceState.textContent = "idle"; };
+    rec.onresult = (e) => { input.value = e.results[0][0].transcript; input.focus(); };
+    pttBtn.onclick = () => rec.start();
+  } else {
+    pttBtn.disabled = true;
+    pttBtn.title = "Gunakan input teks (browser tidak mendukung Web Speech API).";
+  }
+
+  checkAuth();
+</script>
+</body>
+</html>
