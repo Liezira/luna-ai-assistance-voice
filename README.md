@@ -16,7 +16,7 @@ Sistem siap deploy ke **Vercel + Neon PostgreSQL + GitHub Actions (Codi Cloud Ru
    - Push folder ini ke repositori GitHub milikmu, lalu Import ke Vercel.
    - Tambahkan Environment Variables dari `.env.example` di Vercel Project Settings:
      - `DATABASE_URL` (dari Neon)
-     - `OWNER_PIN` (PIN/password login kamu)
+     - `OWNER_PASSWORD` (password login kamu — atau simpan di tabel Neon DB `app_settings` dengan `key = 'owner_password'`)
      - `SESSION_SECRET` (string acak 32+ karakter)
      - `MASTER_ENCRYPTION_KEY` (hex 64 karakter = 32 byte untuk AES-256-GCM; generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
      - `GITHUB_TOKEN` (PAT dengan izin `repo` + `workflow`)
@@ -29,7 +29,7 @@ Sistem siap deploy ke **Vercel + Neon PostgreSQL + GitHub Actions (Codi Cloud Ru
      - `LUNA_CALLBACK_URL` (`https://<domain-vercel-kamu>/api/v1/webhooks/codi`)
      - `CODI_WEBHOOK_SECRET` (harus sama dengan yang di Vercel)
 4. **Buka dari HP:**
-   - Akses URL Vercel dari browser HP, pilih **Add to Home Screen**, login dengan `OWNER_PIN`, buka Drawer -> simpan API key Google AI Studio kamu -> langsung uji perintah ke Luna & Codi.
+   - Akses URL Vercel dari browser HP, pilih **Add to Home Screen**, login dengan `OWNER_PASSWORD`, buka Pengaturan -> simpan API key Google AI Studio kamu -> langsung mulai ngobrol dengan Luna.
 
 ## Menjalankan Lokal
 ```bash

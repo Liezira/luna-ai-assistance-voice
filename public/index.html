@@ -91,8 +91,8 @@
   <section id="loginGate">
     <div class="login-box">
       <h2 style="font-size:18px;">Halo, selamat datang kembali</h2>
-      <p style="font-size:13px;color:var(--mute);line-height:1.5;">Masukkan PIN pribadimu untuk mulai ngobrol dengan Luna.</p>
-      <input id="pinInput" type="password" placeholder="Masukkan PIN kamu" aria-label="PIN pribadi" />
+      <p style="font-size:13px;color:var(--mute);line-height:1.5;">Masukkan password pribadimu untuk mulai ngobrol dengan Luna.</p>
+      <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Masukkan password kamu" aria-label="Password pribadi" />
       <button id="loginBtn" class="btn btn-primary">Masuk</button>
       <div id="loginErr" style="font-size:13px;color:#fca5a5;"></div>
     </div>
@@ -216,10 +216,15 @@
     }
   }
 
-  loginBtn.onclick = async () => {
-    const pin = document.getElementById("pinInput").value;
+  const passwordInput = document.getElementById("passwordInput");
+  async function submitLogin() {
+    const password = passwordInput.value;
     const errEl = document.getElementById("loginErr");
     errEl.textContent = "";
+    if (!password.trim()) {
+      errEl.textContent = "Masukkan password dulu ya.";
+      return;
+    }
     if (!navigator.onLine) {
       updateNetworkUI(false);
       errEl.textContent = "Koneksi internet belum tersambung.";
@@ -227,19 +232,22 @@
     }
     try {
       const res = await fetch(`${API}/auth/login`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin })
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password })
       });
       if (res.ok) {
+        passwordInput.value = "";
         checkAuth();
       } else {
         const data = await res.json().catch(() => ({}));
-        errEl.textContent = data.error || "PIN belum cocok, coba periksa lagi ya.";
+        errEl.textContent = data.error || "Password belum cocok, coba periksa lagi ya.";
       }
     } catch {
       updateNetworkUI(navigator.onLine);
       errEl.textContent = "Belum bisa terhubung ke Luna. Coba cek koneksi internetmu dulu ya.";
     }
-  };
+  }
+  loginBtn.onclick = submitLogin;
+  passwordInput.onkeydown = (e) => { if (e.key === "Enter") submitLogin(); };
 
   drawerBtn.onclick = () => { drawer.classList.toggle("open"); refreshDrawer(); };
 

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { getActiveEncryptedKey, getBudgetTotals, getSql, upsertEncryptedKey } from "./db/client.js";
-import { createSessionToken, isValidSessionToken, verifyOwnerPin } from "./auth/session.js";
+import { createSessionToken, isValidSessionToken, verifyOwnerPassword } from "./auth/session.js";
 import { encryptApiKey, verifyHmac } from "./security/crypto.js";
 import { LazySkillLoader } from "./skills/skill-loader.js";
 import { callGeminiWithGuards, validateGeminiApiKey } from "./llm/router.js";
@@ -26,11 +26,22 @@ api.get("/health", (c) => c.json({ ok: true, service: "luna-codi-vercel-ready" }
 // Owner Auth
 api.post("/auth/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  if (!(process.env.OWNER_PIN || "").trim()) {
-    return c.json({ error: "OWNER_PIN belum dikonfigurasi di Environment Variables." }, 500);
+  const rawInput = typeof body.password === "string" ? body.password : typeof body.pin === "string" ? body.pin : "";
+  if (!rawInput.trim()) {
+    return c.json({ error: "Masukkan password dulu ya." }, 400);
   }
-  if (!verifyOwnerPin(String(body.pin || ""))) {
-    return c.json({ error: "PIN salah." }, 401);
+  const check = await verifyOwnerPassword(rawInput);
+  if (!check.configured) {
+    return c.json(
+      {
+        error:
+          "Password belum diatur. Tambahkan OWNER_PASSWORD di Environment Variables Vercel atau simpan key 'owner_password' di tabel app_settings Neon DB."
+      },
+      500
+    );
+  }
+  if (!check.ok) {
+    return c.json({ error: "Password belum cocok, coba periksa lagi ya." }, 401);
   }
   let token: string;
   try {
@@ -40,7 +51,7 @@ api.post("/auth/login", async (c) => {
   }
   setCookie(c, "luna_session", token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.NODE_ENV === "production" || process.env.VERCEL === "1",
     sameSite: "Strict",
     path: "/",
     maxAge: 60 * 60 * 24 * 7
@@ -102,6 +113,19 @@ api.use("*", async (c, next) => {
   }
   if (!isValidSessionToken(getCookie(c, "luna_session"))) {
     return c.json({ error: "Silakan login dulu." }, 401);
+  }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method)) {
+    const origin = c.req.header("origin");
+    const host = c.req.header("x-forwarded-host") || c.req.header("host");
+    if (origin && host) {
+      try {
+        if (new URL(origin).host !== host) {
+          return c.json({ error: "Permintaan lintas domain tidak diizinkan." }, 403);
+        }
+      } catch {
+        return c.json({ error: "Origin tidak valid." }, 403);
+      }
+    }
   }
   return next();
 });

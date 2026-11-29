@@ -77,3 +77,16 @@ export async function recordLlmUsage(entry: {
     VALUES (${entry.id}, ${entry.requestId}, ${entry.taskId || null}, ${entry.modelId}, ${entry.purpose}, ${entry.status}, ${entry.inputTokens}, ${entry.outputTokens}, ${entry.estimatedCostIdr}, ${entry.latencyMs})
   `;
 }
+
+export async function getAppSetting(key: string): Promise<string | null> {
+  const sql = getSql();
+  const rows = await sql`
+    SELECT value
+    FROM app_settings
+    WHERE key = ${key}
+    LIMIT 1
+  `;
+  const val = rows[0]?.value;
+  return typeof val === "string" ? val : null;
+}
+
