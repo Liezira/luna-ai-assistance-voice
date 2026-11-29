@@ -5,7 +5,7 @@ import { decryptApiKey } from "../security/crypto.js";
 export type LLMPurpose = "voice_triage" | "specialist" | "coding";
 
 async function resolveActiveGeminiKey(): Promise<string> {
-  const row = await getActiveEncryptedKey();
+  const row = await getActiveEncryptedKey().catch(() => null);
   if (row) {
     if (row.status === "misconfigured") throw new Error("API key tersimpan berstatus misconfigured. Perbarui lewat Drawer.");
     if (row.status === "cooldown" && row.cooldown_until && new Date(row.cooldown_until).getTime() > Date.now()) {
@@ -39,7 +39,7 @@ export async function callGeminiWithGuards(params: {
   const monthlyCap = Number(process.env.MONTHLY_BUDGET_CAP_IDR || 50000);
 
   // 1. Deterministic Cost Guard (DB-backed, aman di Vercel Serverless)
-  const spent = await getBudgetTotals();
+  const spent = await getBudgetTotals().catch(() => ({ dailySpentIdr: 0, monthlySpentIdr: 0 }));
   if (spent.dailySpentIdr >= dailyCap || spent.monthlySpentIdr >= monthlyCap) {
     return {
       ok: false as const,

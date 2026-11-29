@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/local-dev.ts",
+    "build": "tsc --noEmit",
+    "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test:core": "node tests/core-verification.mjs"
   },

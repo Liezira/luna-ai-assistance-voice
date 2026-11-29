@@ -7,20 +7,37 @@ import { encryptApiKey, verifyHmac } from "./security/crypto.js";
 import { LazySkillLoader } from "./skills/skill-loader.js";
 import { callGeminiWithGuards, validateGeminiApiKey } from "./llm/router.js";
 import { dispatchCodiWorkflow } from "./codi/github-dispatch.js";
+import { getIndexHtml, getManifestJson } from "./static/frontend.js";
 
-const app = new Hono().basePath("/api/v1");
-const skillLoader = new LazySkillLoader();
+const app = new Hono();
+const api = new Hono();
+
+let cachedSkillLoader: LazySkillLoader | null = null;
+function getSkillLoader(): LazySkillLoader {
+  if (!cachedSkillLoader) {
+    cachedSkillLoader = new LazySkillLoader();
+  }
+  return cachedSkillLoader;
+}
 
 // Public health check
-app.get("/health", (c) => c.json({ ok: true, service: "luna-codi-vercel-ready" }));
+api.get("/health", (c) => c.json({ ok: true, service: "luna-codi-vercel-ready" }));
 
 // Owner Auth
-app.post("/auth/login", async (c) => {
+api.post("/auth/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
+  if (!(process.env.OWNER_PIN || "").trim()) {
+    return c.json({ error: "OWNER_PIN belum dikonfigurasi di Environment Variables." }, 500);
+  }
   if (!verifyOwnerPin(String(body.pin || ""))) {
     return c.json({ error: "PIN salah." }, 401);
   }
-  const token = createSessionToken();
+  let token: string;
+  try {
+    token = createSessionToken();
+  } catch (err: any) {
+    return c.json({ error: err?.message || "SESSION_SECRET belum dikonfigurasi." }, 500);
+  }
   setCookie(c, "luna_session", token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -31,25 +48,30 @@ app.post("/auth/login", async (c) => {
   return c.json({ ok: true });
 });
 
-app.post("/auth/logout", (c) => {
+api.post("/auth/logout", (c) => {
   deleteCookie(c, "luna_session", { path: "/" });
   return c.json({ ok: true });
 });
 
-app.get("/auth/me", (c) => {
+api.get("/auth/me", (c) => {
   const authed = isValidSessionToken(getCookie(c, "luna_session"));
   return c.json({ authenticated: authed });
 });
 
 // Signed webhook callback from GitHub Actions (Codi Runner)
-app.post("/webhooks/codi", async (c) => {
+api.post("/webhooks/codi", async (c) => {
   const rawBody = await c.req.text();
   const sig = c.req.header("x-codi-signature") || "";
   const secret = process.env.CODI_WEBHOOK_SECRET || "";
   if (!secret || !verifyHmac(rawBody, sig, secret)) {
     return c.json({ error: "Tanda tangan webhook tidak valid." }, 401);
   }
-  const data = JSON.parse(rawBody);
+  let data: any;
+  try {
+    data = JSON.parse(rawBody);
+  } catch {
+    return c.json({ error: "Payload webhook bukan JSON valid." }, 400);
+  }
   const sql = getSql();
   const taskStatus = data.status === "awaiting_approval" ? "awaiting_approval" : "failed";
 
@@ -73,7 +95,7 @@ app.post("/webhooks/codi", async (c) => {
 });
 
 // Middleware proteksi untuk semua endpoint owner
-app.use("*", async (c, next) => {
+api.use("*", async (c, next) => {
   const p = c.req.path;
   if (p.endsWith("/health") || p.includes("/auth/") || p.endsWith("/webhooks/codi")) {
     return next();
@@ -85,7 +107,7 @@ app.use("*", async (c, next) => {
 });
 
 // Encrypted API Key Management (ganti API key langsung dari HP)
-app.get("/settings/status", async (c) => {
+api.get("/settings/status", async (c) => {
   const [keyRow, budget] = await Promise.all([
     getActiveEncryptedKey().catch(() => null),
     getBudgetTotals().catch(() => ({ dailySpentIdr: 0, monthlySpentIdr: 0 }))
@@ -102,7 +124,7 @@ app.get("/settings/status", async (c) => {
   });
 });
 
-app.post("/settings/api-key", async (c) => {
+api.post("/settings/api-key", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const apiKey = String(body.apiKey || "").trim();
   if (!apiKey) return c.json({ error: "API key tidak boleh kosong." }, 400);
@@ -110,15 +132,19 @@ app.post("/settings/api-key", async (c) => {
   const check = await validateGeminiApiKey(apiKey);
   if (!check.ok) return c.json({ error: check.error }, 400);
 
-  const encrypted = encryptApiKey(apiKey);
-  await upsertEncryptedKey(encrypted);
-  return c.json({ ok: true, masked: `AIza••••${encrypted.keyLast4}` });
+  try {
+    const encrypted = encryptApiKey(apiKey);
+    await upsertEncryptedKey(encrypted);
+    return c.json({ ok: true, masked: `AIza••••${encrypted.keyLast4}` });
+  } catch (err: any) {
+    return c.json({ error: err?.message || "Gagal menyimpan API key terenkripsi." }, 500);
+  }
 });
 
 // Lazy Skill Loader Preview
-app.post("/skills/preview", async (c) => {
+api.post("/skills/preview", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const bundle = skillLoader.resolve(String(body.text || ""));
+  const bundle = getSkillLoader().resolve(String(body.text || ""));
   return c.json({
     loadedSkills: bundle.loadedSkills,
     loadedReferences: bundle.loadedReferences,
@@ -129,19 +155,27 @@ app.post("/skills/preview", async (c) => {
 });
 
 // Tasks & Approvals
-app.get("/tasks", async (c) => {
-  const sql = getSql();
-  const tasks = await sql`SELECT * FROM tasks ORDER BY created_at DESC LIMIT 20`;
-  return c.json({ tasks });
+api.get("/tasks", async (c) => {
+  try {
+    const sql = getSql();
+    const tasks = await sql`SELECT * FROM tasks ORDER BY created_at DESC LIMIT 20`;
+    return c.json({ tasks });
+  } catch (err: any) {
+    return c.json({ tasks: [], error: err?.message || "Database belum siap." }, 200);
+  }
 });
 
-app.get("/approvals", async (c) => {
-  const sql = getSql();
-  const approvals = await sql`SELECT * FROM approvals ORDER BY created_at DESC LIMIT 20`;
-  return c.json({ approvals });
+api.get("/approvals", async (c) => {
+  try {
+    const sql = getSql();
+    const approvals = await sql`SELECT * FROM approvals ORDER BY created_at DESC LIMIT 20`;
+    return c.json({ approvals });
+  } catch (err: any) {
+    return c.json({ approvals: [], error: err?.message || "Database belum siap." }, 200);
+  }
 });
 
-app.post("/approvals/:id/decide", async (c) => {
+api.post("/approvals/:id/decide", async (c) => {
   const { id } = c.req.param();
   const body = await c.req.json().catch(() => ({}));
   const decision = body.decision === "approved" ? "approved" : "rejected";
@@ -159,7 +193,7 @@ app.post("/approvals/:id/decide", async (c) => {
 });
 
 // Main Luna Chat + Voice Dispatch
-app.post("/chat", async (c) => {
+api.post("/chat", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const text = String(body.text || "").trim();
   if (!text) return c.json({ error: "Pesan kosong." }, 400);
@@ -169,7 +203,7 @@ app.post("/chat", async (c) => {
     const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 26) || "update";
     const featureBranch = `feat/${slug}`;
     const touchesUi = /\b(ui|ux|halaman|page|komponen|button|dashboard|modal|form|css|tailwind)\b/i.test(text);
-    const bundle = skillLoader.resolve(text, touchesUi ? ["antislop", "nia"] : ["antislop"]);
+    const bundle = getSkillLoader().resolve(text, touchesUi ? ["antislop", "nia"] : ["antislop"]);
     const taskId = `task_${crypto.randomUUID().slice(0, 8)}`;
 
     try {
@@ -185,7 +219,7 @@ app.post("/chat", async (c) => {
         VALUES (${taskId}, 'codi', 'queued', ${text}, ${featureBranch}, ${dispatch.repoFullName}, ${bundle.loadedSkills.join(",")})
       `;
       return c.json({
-        reply: `Siap, Codi sudah berjalan di GitHub Actions pada branch ${featureBranch} (skill: ${bundle.loadedSkills.join(", ")}). Cek Drawer atau tunggu kartu Approval di sini.`,
+        reply: `Sip, lagi aku bantu kerjakan di latar belakang ya. Begitu perubahan di branch ${featureBranch} selesai disiapkan, nanti aku kabari lagi.`,
         taskId,
         featureBranch
       });
@@ -194,8 +228,8 @@ app.post("/chat", async (c) => {
     }
   }
 
-  const bundle = skillLoader.resolve(text);
-  const baseSystem = "Kamu adalah Luna, asisten suara solo founder yang ringkas, hangat, dan langsung ke inti dalam Bahasa Indonesia.";
+  const bundle = getSkillLoader().resolve(text);
+  const baseSystem = "Kamu adalah Luna, asisten pribadi yang hangat, ramah, natural, dan langsung ke inti dalam Bahasa Indonesia. Berbicaralah sebagai dirimu sendiri (Luna) tanpa menyebut nama agen atau worker internal.";
   const systemPrompt = bundle.systemAppendix ? `${baseSystem}\n\n${bundle.systemAppendix}` : baseSystem;
 
   const llm = await callGeminiWithGuards({
@@ -205,7 +239,7 @@ app.post("/chat", async (c) => {
   });
 
   if (!llm.ok) {
-    return c.json({ reply: `Luna belum bisa memproses: ${llm.errorMessage}`, errorCode: llm.errorCode }, 200);
+    return c.json({ reply: `Maaf, aku belum bisa memproses pesanmu sekarang: ${llm.errorMessage}`, errorCode: llm.errorCode }, 200);
   }
 
   return c.json({
@@ -217,6 +251,20 @@ app.post("/chat", async (c) => {
       tokensSaved: bundle.tokensSavedVsFullLoad
     }
   });
+});
+
+app.route("/api/v1", api);
+
+// Serve PWA shell and manifest when Vercel's Hono preset routes root requests to the function
+app.get("/", (c) => c.html(getIndexHtml()));
+app.get("/index.html", (c) => c.html(getIndexHtml()));
+app.get("/manifest.json", (c) =>
+  c.body(getManifestJson(), 200, { "Content-Type": "application/manifest+json; charset=utf-8" })
+);
+
+app.onError((err, c) => {
+  console.error("[Luna App Error]", err);
+  return c.json({ error: err?.message || "Terjadi kesalahan internal pada server." }, 500);
 });
 
 export default app;

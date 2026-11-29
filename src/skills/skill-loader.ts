@@ -2,28 +2,62 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  BUNDLED_SKILL_FILES,
+  BUNDLED_SKILL_REGISTRY,
+  type SkillDef,
+  type SkillId
+} from "./bundled-skills.js";
 
-export type SkillId = "ayling" | "nia" | "izumi" | "akari" | "antislop";
+export type { SkillId };
 
-interface SkillDef {
-  id: SkillId;
-  corePath: string;
-  priority: number;
-  triggers: string[];
-  references: Array<{ path: string; triggers: string[] }>;
+export interface LazySkillLoaderOptions {
+  maxSkillTokens?: number;
+  skillsDir?: string;
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+function resolveDefaultSkillsDir(): string | null {
+  const candidates: string[] = [];
+  try {
+    candidates.push(path.dirname(fileURLToPath(import.meta.url)));
+  } catch {
+    // Ignore if import.meta.url cannot be converted to a file path in bundled runtimes.
+  }
+  try {
+    candidates.push(path.join(process.cwd(), "src", "skills"));
+  } catch {
+    // Ignore if process.cwd() is unavailable.
+  }
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, "registry.json"))) {
+        return dir;
+      }
+    } catch {
+      // Try next candidate directory.
+    }
+  }
+  return null;
+}
+
 const estimateTokens = (text: string) => Math.ceil(text.length / 4);
 
 export class LazySkillLoader {
   private readonly skills: SkillDef[];
   private readonly cache = new Map<string, string>();
   private readonly fullCorpusTokens: number;
+  private readonly maxSkillTokens: number;
+  private readonly skillsDir: string | null;
 
-  constructor(private readonly maxSkillTokens = Number(process.env.MAX_SKILL_TOKENS || 1400)) {
-    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "registry.json"), "utf-8"));
-    this.skills = raw.skills;
+  constructor(optionsOrMaxTokens?: number | LazySkillLoaderOptions) {
+    const opts: LazySkillLoaderOptions =
+      typeof optionsOrMaxTokens === "number"
+        ? { maxSkillTokens: optionsOrMaxTokens }
+        : (optionsOrMaxTokens ?? {});
+
+    this.maxSkillTokens = opts.maxSkillTokens ?? Number(process.env.MAX_SKILL_TOKENS || 1400);
+    this.skillsDir = opts.skillsDir !== undefined ? opts.skillsDir : resolveDefaultSkillsDir();
+    this.skills = this.loadRegistry();
     this.fullCorpusTokens = this.skills.reduce((acc, s) => {
       let t = estimateTokens(this.read(s.corePath));
       for (const r of s.references) t += estimateTokens(this.read(r.path));
@@ -31,9 +65,46 @@ export class LazySkillLoader {
     }, 0);
   }
 
+  private loadRegistry(): SkillDef[] {
+    if (this.skillsDir) {
+      try {
+        const regPath = path.join(this.skillsDir, "registry.json");
+        if (fs.existsSync(regPath)) {
+          const raw = JSON.parse(fs.readFileSync(regPath, "utf-8"));
+          if (Array.isArray(raw?.skills)) {
+            return raw.skills;
+          }
+        }
+      } catch {
+        // Fall through to bundled registry.
+      }
+    }
+    return BUNDLED_SKILL_REGISTRY.skills;
+  }
+
   private read(rel: string): string {
     if (this.cache.has(rel)) return this.cache.get(rel)!;
-    const text = fs.readFileSync(path.join(__dirname, rel), "utf-8").trim();
+
+    let text: string | undefined;
+    if (this.skillsDir) {
+      try {
+        const diskPath = path.join(this.skillsDir, rel);
+        if (fs.existsSync(diskPath)) {
+          text = fs.readFileSync(diskPath, "utf-8").trim();
+        }
+      } catch {
+        // Fall through to bundled skill corpus.
+      }
+    }
+
+    if (text === undefined) {
+      const bundled = BUNDLED_SKILL_FILES[rel];
+      if (bundled === undefined) {
+        throw new Error(`Skill asset '${rel}' tidak ditemukan.`);
+      }
+      text = bundled.trim();
+    }
+
     this.cache.set(rel, text);
     return text;
   }
