@@ -2,9 +2,14 @@ import crypto from "node:crypto";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import {
+  deleteConversation,
+  ensureConversation,
   getActiveEncryptedKey,
   getBudgetTotals,
+  getConversationMessages,
   getRecentMessages,
+  listConversations,
+  saveChatMessage,
   getSql,
   pingDatabase,
   upsertEncryptedKey
@@ -351,10 +356,39 @@ api.post("/voice/custom", async (c) => {
   return c.json(result, result.ok ? 200 : 400);
 });
 
+
+// Persistent Chat History (Neon PostgreSQL)
+api.get("/conversations", async (c) => {
+  if (!process.env.DATABASE_URL) return c.json({ conversations: [] });
+  try {
+    const conversations = await listConversations(30);
+    return c.json({ conversations });
+  } catch (err: any) {
+    return c.json({ conversations: [], error: err?.message }, 200);
+  }
+});
+
+api.get("/conversations/:id/messages", async (c) => {
+  const { id } = c.req.param();
+  if (!process.env.DATABASE_URL) return c.json({ messages: [] });
+  const messages = await getConversationMessages(id);
+  return c.json({ messages });
+});
+
+api.delete("/conversations/:id", async (c) => {
+  const { id } = c.req.param();
+  if (!process.env.DATABASE_URL) return c.json({ ok: true });
+  await deleteConversation(id);
+  return c.json({ ok: true });
+});
+
 api.post("/chat", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const text = typeof body.text === "string" ? body.text.trim() : "";
   const responseMode: ResponseMode = body.responseMode === "voice" ? "voice" : "text";
+  const conversationId = typeof body.conversationId === "string" && body.conversationId.trim() ? body.conversationId.trim() : `conv_${crypto.randomUUID().slice(0, 10)}`;
+  const precisionMode = Boolean(body.precisionMode);
+  let webSearch = Boolean(body.webSearch);
 
   const attachmentCheck = validateAttachments(body.attachments);
   if (!attachmentCheck.ok) {
@@ -444,7 +478,7 @@ api.post("/chat", async (c) => {
     history = dbHistory;
   }
 
-  const baseSystem = "Kamu adalah Luna, satu-satunya suara dan antarmuka percakapan bagi founder. Seluruh tim spesialis (Ayling untuk PM & Arsitektur, Nia untuk UI/UX, Izumi untuk Dokumentasi & Copywriting, Akari untuk Bisnis, Kei untuk QA & Security, Aria untuk Riset, Ray untuk Advisor, dan Codi untuk Coding GitHub) bekerja diam-diam di balik layar membantumu lewat pola Luna -> Ayling -> spesialis terkait. ATURAN KERAS BOUNDARY: Jangan pernah berganti persona atau memperkenalkan diri sebagai Ayling/Nia/Izumi/agen lain. Seluruh jawaban wajib disampaikan oleh Luna ('aku') dengan hangat, ringkas, dan natural dalam Bahasa Indonesia. Jika user menanyakan keberadaan agen lain (misalnya 'Ayling mana?'), jawab sebagai Luna bahwa agen tersebut aktif di antara tim balik layar kamu dan tanyakan apa yang ingin dibahas. Jangan memakai karakter em-dash." + (responseMode === "voice" ? " Karena ini mode suara, jawab ringkas 2 sampai 3 kalimat nyaman didengar tanpa membaca simbol markdown." : "");
+  const baseSystem = "Kamu adalah Luna, satu-satunya suara dan antarmuka percakapan bagi founder. Seluruh tim spesialis (Ayling untuk PM & Arsitektur, Nia untuk UI/UX, Izumi untuk Dokumentasi & Copywriting, Akari untuk Bisnis, Kei untuk QA & Security, Aria untuk Riset, Ray untuk Advisor, dan Codi untuk Coding GitHub) bekerja diam-diam di balik layar membantumu lewat pola Luna -> Ayling -> spesialis terkait. ATURAN KERAS BOUNDARY: Jangan pernah berganti persona atau memperkenalkan diri sebagai Ayling/Nia/Izumi/agen lain. Seluruh jawaban wajib disampaikan oleh Luna ('aku') dengan hangat, ringkas, dan natural dalam Bahasa Indonesia. Jika user menanyakan keberadaan agen lain (misalnya 'Ayling mana?'), jawab sebagai Luna bahwa agen tersebut aktif di antara tim balik layar kamu dan tanyakan apa yang ingin dibahas. ATURAN ANTI-HALU: Sebutkan sumber file memori Drive bila memakai informasinya. Jika data tidak ada di memori Drive atau hasil pencarian web, nyatakan jujur bahwa data belum tercatat atau belum terverifikasi, jangan mengarang. Jangan memakai karakter em-dash." + (responseMode === "voice" ? " Karena ini mode suara, jawab ringkas 2 sampai 3 kalimat nyaman didengar tanpa membaca simbol markdown." : "");
   const systemParts: string[] = [baseSystem];
   if (driveAgent.agentPrompt) {
     systemParts.push(`[PANDUAN TIM BALIK LAYAR - JANGAN BERGANTI PERSONA, TETAP JAWAB SEBAGAI LUNA]
@@ -463,6 +497,9 @@ ${driveMemory.content}`);
     attachments.length > 0 || bundle.loadedSkills.length > 0 || driveAgent.loadedAgents.length > 0 ? "specialist" : "voice_triage";
   const maxOutputTokens = responseMode === "voice" ? 320 : 2048;
 
+  if (driveAgent.loadedAgents.includes("Aria")) {
+    webSearch = true;
+  }
   const llm = await callGeminiWithGuards({
     purpose,
     systemPrompt,
@@ -470,15 +507,38 @@ ${driveMemory.content}`);
     attachments,
     history,
     responseMode,
-    maxOutputTokens
+    maxOutputTokens,
+    webSearch,
+    precisionMode
   });
 
   if (!llm.ok) {
     return c.json({ reply: `Maaf, aku belum bisa memproses pesanmu sekarang: ${llm.errorMessage}`, errorCode: llm.errorCode }, 200);
   }
 
+  if (process.env.DATABASE_URL) {
+    const titleSeed = text || attachments.map((a) => a.name).join(", ") || "Obrolan baru";
+    await ensureConversation(conversationId, titleSeed).catch(() => {});
+    await saveChatMessage({
+      id: `msg_${crypto.randomUUID().slice(0, 10)}`,
+      conversationId,
+      role: "user",
+      inputMode: responseMode === "voice" ? "voice" : "text",
+      content: text || `[Lampiran: ${attachments.map((a) => a.name).join(", ")}]`
+    }).catch(() => {});
+    await saveChatMessage({
+      id: `msg_${crypto.randomUUID().slice(0, 10)}`,
+      conversationId,
+      role: "assistant",
+      inputMode: responseMode === "voice" ? "voice" : "text",
+      content: llm.content
+    }).catch(() => {});
+  }
+
   return c.json({
+    conversationId,
     reply: llm.content,
+    sources: llm.sources || [],
     meta: {
       modelId: llm.modelId,
       latencyMs: llm.latencyMs,

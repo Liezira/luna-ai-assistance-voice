@@ -1134,12 +1134,174 @@
     .ptt.active, .ptt.listening, .ptt.active::after, .ptt.listening::after, .thinking-dots span { animation: none; }
     .conf-fill, .starter-card, .send-btn { transition: none; }
   }
+
+  /* === LUNA V2 SURGICAL UPGRADES (Ice-Blue #60A5FA + Warm Amber #F59E0B) === */
+  :root {
+    --ice: #60a5fa;
+    --ice-soft: rgba(96, 165, 250, 0.14);
+    --ice-border: rgba(96, 165, 250, 0.38);
+    --amber-soft: rgba(245, 158, 11, 0.15);
+    --amber-border: rgba(245, 158, 11, 0.44);
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--ice);
+    outline-offset: 2px;
+  }
+  .btn-primary, .send-btn {
+    background: var(--ice);
+    border-color: var(--ice);
+    color: #07101e;
+  }
+  .btn-primary:hover:not(:disabled), .send-btn:hover:not(:disabled) {
+    background: #93c5fd;
+    border-color: #93c5fd;
+  }
+  .drawer-tab.active, .seg-btn.active {
+    background: var(--ice-soft);
+    border-color: var(--ice-border);
+    color: #dbeafe;
+  }
+  .composer-box:focus-within { border-color: var(--ice-border); }
+  .msg-sender { color: var(--ice); }
+  .icon-label-btn.voice-mode-btn {
+    background: var(--ice-soft);
+    border-color: var(--ice-border);
+    color: #dbeafe;
+  }
+  .icon-label-btn.voice-mode-btn:hover {
+    background: rgba(96, 165, 250, 0.24);
+    color: #ffffff;
+  }
+
+  /* Welcome Guide Highlight */
+  .welcome-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 12px; border-radius: 999px;
+    background: var(--ice-soft); border: 1px solid var(--ice-border);
+    color: #bfdbfe; font-size: 12px; font-weight: 500; margin-bottom: 14px;
+  }
+  .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .starter-card:hover { border-color: var(--ice-border); }
+  .starter-tag { font-size: 11px; font-family: var(--font-mono); color: var(--ice); font-weight: 500; margin-bottom: 2px; }
+  .starter-card.voice-hl { border-color: var(--amber-border); background: rgba(245, 158, 11, 0.06); }
+  .starter-card.voice-hl:hover { border-color: var(--amber); background: rgba(245, 158, 11, 0.12); }
+  .starter-card.voice-hl .starter-tag { color: #fcd34d; }
+
+  /* Auto-Open Artifact Split Panel */
+  #artifactPanel {
+    width: 44%; max-width: 620px; min-width: 340px; flex-shrink: 0;
+    border-left: 1px solid var(--border); background: var(--surface);
+    display: none; flex-direction: column; min-height: 0;
+  }
+  #artifactPanel.open { display: flex; }
+  .art-head {
+    height: 52px; flex-shrink: 0; padding: 0 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .art-title { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .art-btn {
+    min-height: 34px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--ink-soft); font-size: 12px; cursor: pointer;
+  }
+  .art-btn:hover { border-color: var(--ice-border); color: var(--ink); }
+  .art-btn.active { background: var(--ice-soft); border-color: var(--ice-border); color: #dbeafe; }
+  .art-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  .art-code { font-family: var(--font-mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; color: var(--ink); }
+  .art-iframe { width: 100%; height: 100%; min-height: 420px; border: none; border-radius: 10px; background: #ffffff; }
+  .artifact-chip {
+    display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 13px;
+    border-radius: 10px; border: 1px solid var(--ice-border); background: var(--ice-soft);
+    color: #dbeafe; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  }
+  .artifact-chip:hover { background: rgba(96, 165, 250, 0.24); }
+
+  /* Full Voice Mode Overlay */
+  #voiceOverlay {
+    position: fixed; inset: 0; z-index: 50; background: rgba(11, 13, 17, 0.96);
+    backdrop-filter: blur(12px); display: none; flex-direction: column;
+    align-items: center; justify-content: space-between; padding: 28px 24px 36px;
+  }
+  #voiceOverlay.open { display: flex; }
+  .vo-top { width: 100%; max-width: 560px; display: flex; align-items: center; justify-content: space-between; }
+  .vo-center { display: flex; flex-direction: column; align-items: center; gap: 24px; text-align: center; max-width: 560px; }
+  .luna-orb {
+    width: 144px; height: 144px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #93c5fd, #2563eb 70%, #0f172a);
+    box-shadow: 0 0 46px rgba(96, 165, 250, 0.45);
+    transition: transform 220ms ease, box-shadow 220ms ease, background 220ms ease;
+  }
+  .luna-orb.listening {
+    background: radial-gradient(circle at 35% 35%, #fde68a, #f59e0b 70%, #78350f);
+    box-shadow: 0 0 58px rgba(245, 158, 11, 0.6);
+    animation: orb-breathe 1.6s ease-in-out infinite;
+  }
+  .luna-orb.speaking {
+    background: radial-gradient(circle at 35% 35%, #fcd34d, #ea580c 72%, #431407);
+    box-shadow: 0 0 64px rgba(245, 158, 11, 0.65);
+    animation: orb-speak 0.95s ease-in-out infinite;
+  }
+  @keyframes orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+  @keyframes orb-speak { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+  .vo-state { font-size: 13.5px; font-family: var(--font-mono); color: var(--ice); }
+  .vo-state.amber { color: #fcd34d; }
+  .vo-caption { font-size: 17px; line-height: 1.55; color: var(--ink); min-height: 56px; max-width: 44ch; }
+  .vo-controls { display: flex; align-items: center; gap: 12px; }
+  .btn-amber { background: var(--amber); border-color: var(--amber); color: #111827; font-weight: 600; }
+  @media (max-width: 860px) {
+    .starter-grid { grid-template-columns: 1fr; }
+    #artifactPanel.open { position: fixed; inset: 56px 0 0 0; width: 100%; max-width: 100%; min-width: 0; z-index: 28; border-left: none; }
+  }
+
+
+  /* === LUNA V3 SURGICAL ADDITIONS (History Sidebar + Grounding Toggles + Sources) === */
+  #historySidebar {
+    width: 276px; flex-shrink: 0; border-right: 1px solid var(--border);
+    background: var(--surface); display: none; flex-direction: column; min-height: 0;
+  }
+  #historySidebar.open { display: flex; }
+  .hist-head {
+    height: 52px; flex-shrink: 0; padding: 0 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .hist-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .hist-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 9px 10px; border-radius: 10px; border: 1px solid transparent;
+    background: transparent; color: var(--ink-soft); font-size: 13px; cursor: pointer; text-align: left;
+  }
+  .hist-item:hover { background: var(--surface-hover); color: var(--ink); }
+  .hist-item.active { background: var(--ice-soft); border-color: var(--ice-border); color: #dbeafe; }
+  .hist-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hist-del {
+    border: none; background: transparent; color: var(--mute); cursor: pointer;
+    padding: 2px 6px; border-radius: 6px; font-size: 12px; flex-shrink: 0;
+  }
+  .hist-del:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+  .mode-pill {
+    display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 10px;
+    border-radius: 999px; border: 1px solid var(--border); background: transparent;
+    color: var(--mute); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  }
+  .mode-pill:hover { border-color: var(--border-strong); color: var(--ink); }
+  .mode-pill.active { background: var(--ice-soft); border-color: var(--ice-border); color: #dbeafe; }
+  .sources-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .source-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: #bfdbfe;
+    font-size: 11.5px; text-decoration: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .source-chip:hover { border-color: var(--ice-border); }
+  @media (max-width: 860px) {
+    #historySidebar.open { position: fixed; inset: 56px 0 0 0; width: 100%; z-index: 29; border-right: none; }
+  }
+
 </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span class="brand-name">Luna</span>
+      <button id="historyBtn" class="icon-label-btn" type="button" title="Riwayat obrolan" aria-label="Riwayat obrolan" style="min-height:36px;padding:0 10px;">Riwayat</button><span class="brand-name">Luna</span>
       <span id="voiceState" class="voice-state"></span>
       <div id="confidenceMeter" class="conf-meter" role="status" aria-live="polite" title="Kejelasan tangkapan suara">
         <span class="conf-track" aria-hidden="true"><span id="confidenceFill" class="conf-fill"></span></span>
@@ -1152,6 +1314,14 @@
           <rect x="6" y="6" width="12" height="12" rx="2"/>
         </svg>
         <span class="btn-text">Stop</span>
+      </button>
+      <button id="fullVoiceBtn" class="icon-label-btn voice-mode-btn" type="button" title="Buka Mode Suara Penuh" aria-label="Mode Suara Penuh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5 11a7 7 0 0 0 14 0"/>
+          <path d="M12 18v3"/>
+        </svg>
+        <span class="btn-text">Mode Suara</span>
       </button>
       <button id="newChatBtn" class="icon-label-btn" type="button" title="Mulai obrolan baru" aria-label="Obrolan baru">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1186,6 +1356,18 @@
   </section>
 
   <div id="appLayout" class="layout">
+    <nav id="historySidebar" aria-label="Riwayat obrolan">
+      <div class="hist-head">
+        <span style="font-size:13.5px;font-weight:600;">Riwayat Obrolan</span>
+        <div style="display:flex;gap:6px;">
+          <button id="exportMdBtn" class="art-btn" type="button" title="Unduh obrolan aktif (.md)">Export .md</button>
+          <button id="closeHistoryBtn" class="art-btn" type="button">✕</button>
+        </div>
+      </div>
+      <div id="historyList" class="hist-list">
+        <div class="drawer-meta" style="padding:8px;">Memuat riwayat...</div>
+      </div>
+    </nav>
     <main id="workspaceMain">
       <div id="dropOverlay" class="drop-overlay" aria-hidden="true">
         <div class="drop-overlay-title">Lepaskan file di sini</div>
@@ -1195,20 +1377,29 @@
       <div id="chatScroll" class="chat-scroll">
         <div class="chat-inner">
           <section id="welcomeState" class="welcome">
+            <div class="welcome-badge">Luna Orchestrator · Memori Drive &amp; Tim Balik Layar Aktif</div>
             <h1 class="welcome-title">Ada yang bisa Luna bantu hari ini?</h1>
-            <p class="welcome-sub">Ketik pesan, bicara lewat mikrofon, lampirkan file, atau awali dengan <strong>ingat:</strong> untuk menyimpan catatan ke memori Drive.</p>
+            <p class="welcome-sub">Seluruh obrolan tetap lewat aku (Luna). Di balik layar, aku berkoordinasi dengan Ayling, Nia, Izumi, Akari, Kei, dan Codi sesuai kebutuhanmu.</p>
             <div class="starter-grid">
-              <button type="button" class="starter-card" data-prompt="Bantu aku merangkum dokumen atau catatan yang akan kulampirkan jadi poin-poin inti yang rapi.">
-                <span class="starter-title">Ringkas dokumen</span>
-                <span class="starter-desc">Ubah PDF atau catatan panjang jadi ringkasan singkat.</span>
+              <button type="button" class="starter-card voice-hl" id="quickVoiceCard">
+                <span class="starter-tag">FULL VOICE MODE</span>
+                <span class="starter-title">Ngobrol Suara Penuh</span>
+                <span class="starter-desc">Mode hands-free mendengarkan terus dan membalas lewat suara natural Gemini 3.8 Flash TTS.</span>
               </button>
-              <button type="button" class="starter-card" data-prompt="Aku ingin mengirim gambar atau file kode untuk kamu analisis dan beri saran perbaikannya.">
-                <span class="starter-title">Analisis file &amp; gambar</span>
-                <span class="starter-desc">Bahas tangkapan layar, kode, atau data lampiran.</span>
+              <button type="button" class="starter-card" data-prompt="Bantu aku rancang blueprint arsitektur dan skema fitur baru untuk proyek startup kita.">
+                <span class="starter-tag">LUNA -> AYLING</span>
+                <span class="starter-title">Blueprint &amp; Arsitektur</span>
+                <span class="starter-desc">Koordinasi dengan Ayling di balik layar lalu buka hasilnya otomatis di panel Artifact.</span>
               </button>
-              <button type="button" class="starter-card" data-prompt="ingat: selalu gunakan bahasa yang padat, rapi, dan langsung ke inti.">
-                <span class="starter-title">Simpan ke memori</span>
-                <span class="starter-desc">Catat preferensi ke Drive tanpa memakan token AI.</span>
+              <button type="button" class="starter-card" data-prompt="Buatkan desain UI halaman pricing minimalist dalam kode HTML lengkap agar bisa aku preview langsung.">
+                <span class="starter-tag">LUNA -> NIA + ARTIFACT</span>
+                <span class="starter-title">Desain UI &amp; Preview</span>
+                <span class="starter-desc">Kode HTML atau dokumen panjang langsung terbuka di panel samping untuk dicek dan diunduh.</span>
+              </button>
+              <button type="button" class="starter-card" data-prompt="ingat: selalu gunakan bahasa yang padat, jujur, dan langsung ke inti.">
+                <span class="starter-tag">ZERO-TOKEN MEMORY</span>
+                <span class="starter-title">Simpan ke Memori Drive</span>
+                <span class="starter-desc">Awali dengan "ingat:" atau "catat:" ke LEARNING_LOG.md tanpa memakan token AI.</span>
               </button>
             </div>
           </section>
@@ -1244,6 +1435,8 @@
                     <path d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.5 3.5 0 0 1 4.95 4.95l-9.2 9.19a1.5 1.5 0 0 1-2.12-2.12l8.49-8.48"/>
                   </svg>
                 </button>
+                <button id="webSearchToggle" class="mode-pill" type="button" title="Aktifkan Google Search Grounding untuk verifikasi fakta">Cek Web</button>
+                <button id="precisionToggle" class="mode-pill" type="button" title="Mode Presisi (temperature 0.15 + model kuat, anti-halu)">Presisi</button>
                 <span class="composer-hint">Enter kirim · Shift+Enter baris baru · Lampirkan file</span>
               </div>
 
@@ -1272,6 +1465,20 @@
         </div>
       </div>
     </main>
+
+    <section id="artifactPanel" aria-label="Panel Artifact">
+      <div class="art-head">
+        <span id="artTitle" class="art-title">Artifact</span>
+        <div class="art-actions">
+          <button id="artTabPreview" class="art-btn active" type="button">Preview</button>
+          <button id="artTabCode" class="art-btn" type="button">Kode</button>
+          <button id="artCopyBtn" class="art-btn" type="button">Salin</button>
+          <button id="artDownloadBtn" class="art-btn" type="button">Unduh</button>
+          <button id="artCloseBtn" class="art-btn" type="button">✕</button>
+        </div>
+      </div>
+      <div id="artBody" class="art-body"></div>
+    </section>
 
     <aside id="drawer" aria-label="Pengaturan Luna">
       <div class="drawer-head">
@@ -1305,7 +1512,17 @@
           <div class="drawer-section">
             <div class="sec-label">Suara Luna</div>
             <div class="field-group">
-              <label class="field-label" for="voiceSelect">Pilihan Suara</label>
+              <div class="field-group">
+              <label class="field-label" for="geminiVoicePreset">Mesin Suara (Gemini 3.8 Flash TTS)</label>
+              <select id="geminiVoicePreset" class="field-select" aria-label="Pilih preset suara Luna">
+                <option value="luna_warm">Luna Warm · Perempuan Muda, Hangat (Default)</option>
+                <option value="luna_bright">Luna Cerah · Ramah &amp; Segar</option>
+                <option value="luna_calm">Luna Tenang · Lembut &amp; Fokus</option>
+                <option value="custom">Custom Voice Saya</option>
+                <option value="browser">Suara Bawaan Browser (Fallback)</option>
+              </select>
+            </div>
+            <label class="field-label" for="voiceSelect">Pilihan Suara Browser (Cadangan)</label>
               <select id="voiceSelect" class="field-select" aria-label="Pilih suara Luna">
                 <option value="">Bawaan Perangkat (Bahasa Indonesia)</option>
               </select>
@@ -1335,6 +1552,38 @@
           </div>
 
           <div class="drawer-section">
+            <div class="sec-label">Custom Voice Luna (Upload Audio / Voice Design)</div>
+            <div class="field-group">
+              <label class="field-label" for="customVoiceMode">Metode Setup</label>
+              <select id="customVoiceMode" class="field-select">
+                <option value="upload">Upload File Sampel Suara (WAV/MP3/WebM)</option>
+                <option value="design">Buat dari Deskripsi (Voice Design Prompt)</option>
+                <option value="voice_id">Tempel Voice ID dari Google AI Studio</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="customVoiceLabel">Nama Suara</label>
+              <input id="customVoiceLabel" class="field-input" type="text" value="Luna Custom Warm" />
+            </div>
+            <div id="cvUploadBox" class="field-group">
+              <label class="field-label" for="sampleAudioFile">File Sampel Suara (10-30 dtk, jernih)</label>
+              <input id="sampleAudioFile" class="field-input" type="file" accept="audio/*" style="padding:8px;" />
+              <label class="field-label" for="consentAudioFile" style="margin-top:8px;">File Rekaman Persetujuan / Consent (Opsional)</label>
+              <input id="consentAudioFile" class="field-input" type="file" accept="audio/*" style="padding:8px;" />
+            </div>
+            <div id="cvDesignBox" class="field-group" style="display:none;">
+              <label class="field-label" for="designPromptInput">Deskripsi Karakter Suara</label>
+              <input id="designPromptInput" class="field-input" type="text" placeholder="Young Indonesian woman, warm, gentle, natural" />
+            </div>
+            <div id="cvIdBox" class="field-group" style="display:none;">
+              <label class="field-label" for="manualVoiceIdInput">Custom Voice ID</label>
+              <input id="manualVoiceIdInput" class="field-input" type="text" placeholder="voice_... atau voicekey_..." />
+            </div>
+            <button id="saveCustomVoiceBtn" class="btn btn-primary" type="button" style="width:100%;">Simpan Custom Voice</button>
+            <div id="customVoiceMsg" class="drawer-meta"></div>
+          </div>
+
+          <div class="drawer-section">
             <div class="sec-label">Input Suara (Mikrofon)</div>
             <label class="toggle-row" for="confirmTranscriptInput">
               <input id="confirmTranscriptInput" type="checkbox" checked />
@@ -1356,7 +1605,7 @@
           </div>
 
           <div class="drawer-section">
-            <div class="sec-label">Model &amp; Cost Guard</div>
+            <div class="sec-label">Model &amp; Cost Monitor (Tanpa Limit)</div>
             <div id="modelPlacementBox" class="usage-line">Memuat model aktif...</div>
             <div id="budgetBox" class="usage-line" style="margin-top:8px;">Memuat ringkasan budget...</div>
           </div>
@@ -1415,6 +1664,22 @@
         </div>
       </div>
     </aside>
+  </div>
+
+  <div id="voiceOverlay" role="dialog" aria-label="Mode Suara Penuh Luna">
+    <div class="vo-top">
+      <span style="font-weight:600;font-size:15px;">Luna · Mode Suara Penuh</span>
+      <button id="closeVoiceOverlayBtn" class="icon-label-btn" type="button">Kembali ke Chat</button>
+    </div>
+    <div class="vo-center">
+      <div id="lunaOrb" class="luna-orb"></div>
+      <div id="voState" class="vo-state">Siap Mendengarkan</div>
+      <div id="voCaption" class="vo-caption">Bicara langsung ke Luna, aku akan mendengarkan dan membalas penuh dengan suara.</div>
+    </div>
+    <div class="vo-controls">
+      <button id="voToggleListenBtn" class="btn btn-amber" type="button">Mulai Mendengarkan</button>
+      <button id="voStopAudioBtn" class="btn" type="button">Stop Suara</button>
+    </div>
   </div>
 
 <script>
@@ -2197,13 +2462,28 @@
         body: JSON.stringify({
           text,
           attachments: payloadAttachments,
+          conversationId: window.__activeConversationId || undefined,
           history: conversationHistory.slice(-6),
-          responseMode: effectiveMode
+          responseMode: effectiveMode,
+          webSearch: Boolean(window.__lunaWebSearch),
+          precisionMode: Boolean(window.__lunaPrecisionMode)
         })
       });
       const data = await res.json().catch(() => ({}));
       const replyText = data.reply || data.error || "Maaf, aku belum bisa menjawab sekarang.";
+      if (data.conversationId) {
+        window.__activeConversationId = data.conversationId;
+        if (typeof window.__refreshHistoryList === "function") window.__refreshHistoryList();
+      }
       finalizeLunaRow(pendingRow, replyText, data.meta);
+      if (Array.isArray(data.sources) && data.sources.length > 0 && typeof window.__attachSourcesToRow === "function") {
+        window.__attachSourcesToRow(pendingRow, data.sources);
+      }
+      const detectedArtifact = extractLunaArtifact(replyText);
+      if (detectedArtifact) {
+        attachArtifactChipToRow(pendingRow, detectedArtifact);
+        openLunaArtifact(detectedArtifact);
+      }
 
       if (data.reply) {
         const userSummary = text || `[Lampiran: ${attachmentsToSend.map((a) => a.name).join(", ")}]`;
@@ -2212,8 +2492,13 @@
         if (conversationHistory.length > 6) {
           conversationHistory = conversationHistory.slice(-6);
         }
-        if (effectiveMode === "voice") {
-          speakLuna(data.reply);
+        if (window.__lunaVoCaption) window.__lunaVoCaption.textContent = stripMarkdownForSpeech(data.reply).slice(0, 220);
+        if (effectiveMode === "voice" || window.__lunaFullVoiceLoop) {
+          speakLuna(data.reply, () => {
+            if (window.__lunaFullVoiceLoop && typeof window.__lunaStartFullListen === "function") {
+              window.__lunaStartFullListen();
+            }
+          });
         }
       }
       refreshDiagnostics();
@@ -2580,10 +2865,19 @@
       .trim();
   }
 
-  function speakLuna(text) {
-    if (!("speechSynthesis" in window) || !text) return;
-    const clean = stripMarkdownForSpeech(text);
-    if (!clean) return;
+  let activeGeminiAudio = null;
+
+  function stopGeminiAudioOnly() {
+    if (activeGeminiAudio) {
+      try { activeGeminiAudio.pause(); activeGeminiAudio.currentTime = 0; } catch {}
+      activeGeminiAudio = null;
+    }
+    const orb = document.getElementById("lunaOrb");
+    if (orb) orb.classList.remove("speaking");
+  }
+
+  function speakBrowserFallback(clean, onEnd) {
+    if (!("speechSynthesis" in window) || !clean) { if (onEnd) onEnd(); return; }
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(clean);
@@ -2595,13 +2889,80 @@
         utter.voice = chosen;
         utter.lang = chosen.lang || "id-ID";
       }
-      utter.onstart = () => setSpeakingUI(true);
-      utter.onend = () => setSpeakingUI(false);
-      utter.onerror = () => setSpeakingUI(false);
+      utter.onstart = () => {
+        setSpeakingUI(true);
+        const orb = document.getElementById("lunaOrb");
+        if (orb) orb.classList.add("speaking");
+      };
+      utter.onend = () => {
+        setSpeakingUI(false);
+        const orb = document.getElementById("lunaOrb");
+        if (orb) orb.classList.remove("speaking");
+        if (onEnd) onEnd();
+      };
+      utter.onerror = () => {
+        setSpeakingUI(false);
+        const orb = document.getElementById("lunaOrb");
+        if (orb) orb.classList.remove("speaking");
+        if (onEnd) onEnd();
+      };
       setSpeakingUI(true);
       window.speechSynthesis.speak(utter);
     } catch {
       setSpeakingUI(false);
+      if (onEnd) onEnd();
+    }
+  }
+
+  async function speakLuna(text, onEnd) {
+    if (!text) { if (onEnd) onEnd(); return; }
+    const clean = stripMarkdownForSpeech(text);
+    if (!clean) { if (onEnd) onEnd(); return; }
+    stopGeminiAudioOnly();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
+    const preset = localStorage.getItem("luna_gemini_voice_preset") || "luna_warm";
+    if (preset === "browser") {
+      speakBrowserFallback(clean, onEnd);
+      return;
+    }
+
+    setStatusText("Menyiapkan suara Luna...", true);
+    try {
+      const res = await fetch(`${API}/voice/speak`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, presetId: preset })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.audioBase64) {
+        if (voiceStatusMsg) voiceStatusMsg.textContent = data.error || "Turun ke suara browser.";
+        speakBrowserFallback(clean, onEnd);
+        return;
+      }
+      const audio = new Audio(`data:${data.mimeType};base64,${data.audioBase64}`);
+      activeGeminiAudio = audio;
+      audio.onplay = () => {
+        setSpeakingUI(true);
+        const orb = document.getElementById("lunaOrb");
+        if (orb) orb.classList.add("speaking");
+        const vs = document.getElementById("voState");
+        if (vs) { vs.textContent = "Luna berbicara..."; vs.className = "vo-state amber"; }
+      };
+      audio.onended = () => {
+        activeGeminiAudio = null;
+        setSpeakingUI(false);
+        const orb = document.getElementById("lunaOrb");
+        if (orb) orb.classList.remove("speaking");
+        if (onEnd) onEnd();
+      };
+      audio.onerror = () => {
+        activeGeminiAudio = null;
+        speakBrowserFallback(clean, onEnd);
+      };
+      await audio.play();
+    } catch {
+      speakBrowserFallback(clean, onEnd);
     }
   }
 
@@ -2771,6 +3132,343 @@
 
   updateNetworkUI(navigator.onLine);
   checkAuth();
+
+  // === LUNA V2 SURGICAL WIRING (Artifact Panel + Full Voice Mode + Gemini TTS Presets & Custom Upload) ===
+  let __currentArtifact = null;
+  let __artTab = "preview";
+  window.__lunaFullVoiceLoop = false;
+  window.__lunaVoCaption = document.getElementById("voCaption");
+
+  function extractLunaArtifact(markdownText) {
+    if (!markdownText) return null;
+    const m = markdownText.match(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/);
+    if (m && m[2].split("\n").length >= 8) {
+      const lang = (m[1] || "txt").toLowerCase();
+      const map = { html: "html", ts: "ts", typescript: "ts", js: "js", json: "json", sql: "sql", css: "css", md: "md", markdown: "md", yaml: "yaml", py: "py" };
+      const ext = map[lang] || "txt";
+      return { title: `artifact-luna.${ext}`, lang, content: m[2].trim() };
+    }
+    if (markdownText.length >= 900 && /^#{1,3}\s+/m.test(markdownText)) {
+      return { title: "dokumen-luna.md", lang: "md", content: markdownText.trim() };
+    }
+    return null;
+  }
+
+  function renderLunaArtifact() {
+    if (!__currentArtifact) return;
+    document.getElementById("artTitle").textContent = __currentArtifact.title;
+    const body = document.getElementById("artBody");
+    document.getElementById("artTabPreview").classList.toggle("active", __artTab === "preview");
+    document.getElementById("artTabCode").classList.toggle("active", __artTab === "code");
+    if (__artTab === "preview" && __currentArtifact.lang === "html") {
+      body.innerHTML = "";
+      const iframe = document.createElement("iframe");
+      iframe.className = "art-iframe";
+      iframe.setAttribute("sandbox", "allow-scripts");
+      iframe.srcdoc = __currentArtifact.content;
+      body.appendChild(iframe);
+    } else {
+      body.innerHTML = `<pre class="art-code"></pre>`;
+      body.querySelector("pre").textContent = __currentArtifact.content;
+    }
+  }
+
+  function openLunaArtifact(art) {
+    __currentArtifact = art;
+    __artTab = art.lang === "html" ? "preview" : "code";
+    document.getElementById("artifactPanel").classList.add("open");
+    renderLunaArtifact();
+  }
+
+  function attachArtifactChipToRow(rowEl, art) {
+    if (!rowEl) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "artifact-chip";
+    btn.textContent = `Buka Artifact: ${art.title}`;
+    btn.onclick = () => openLunaArtifact(art);
+    rowEl.appendChild(btn);
+  }
+
+  document.getElementById("artTabPreview").onclick = () => { __artTab = "preview"; renderLunaArtifact(); };
+  document.getElementById("artTabCode").onclick = () => { __artTab = "code"; renderLunaArtifact(); };
+  document.getElementById("artCloseBtn").onclick = () => document.getElementById("artifactPanel").classList.remove("open");
+  document.getElementById("artCopyBtn").onclick = () => {
+    if (__currentArtifact) navigator.clipboard.writeText(__currentArtifact.content);
+  };
+  document.getElementById("artDownloadBtn").onclick = () => {
+    if (!__currentArtifact) return;
+    const blob = new Blob([__currentArtifact.content], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = __currentArtifact.title;
+    a.click();
+  };
+
+  // Gemini 3.8 Flash TTS Preset & Custom Voice Setup
+  const geminiVoicePresetEl = document.getElementById("geminiVoicePreset");
+  geminiVoicePresetEl.value = localStorage.getItem("luna_gemini_voice_preset") || "luna_warm";
+  geminiVoicePresetEl.onchange = () => {
+    localStorage.setItem("luna_gemini_voice_preset", geminiVoicePresetEl.value);
+    voiceStatusMsg.textContent = `Preset suara aktif: ${geminiVoicePresetEl.options[geminiVoicePresetEl.selectedIndex].text}`;
+  };
+
+  const customVoiceModeEl = document.getElementById("customVoiceMode");
+  customVoiceModeEl.onchange = () => {
+    const v = customVoiceModeEl.value;
+    document.getElementById("cvUploadBox").style.display = v === "upload" ? "block" : "none";
+    document.getElementById("cvDesignBox").style.display = v === "design" ? "block" : "none";
+    document.getElementById("cvIdBox").style.display = v === "voice_id" ? "block" : "none";
+  };
+
+  function readAudioAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1] || "");
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+  }
+
+  document.getElementById("saveCustomVoiceBtn").onclick = async () => {
+    const mode = customVoiceModeEl.value;
+    const label = document.getElementById("customVoiceLabel").value;
+    const msg = document.getElementById("customVoiceMsg");
+    msg.textContent = "Menyimpan custom voice ke Gemini Voices API...";
+    const body = { mode, label };
+    try {
+      if (mode === "upload") {
+        const f1 = document.getElementById("sampleAudioFile").files[0];
+        const f2 = document.getElementById("consentAudioFile").files[0];
+        if (!f1) { msg.textContent = "Pilih file audio sampel terlebih dahulu."; return; }
+        body.sampleAudioBase64 = await readAudioAsBase64(f1);
+        body.sampleMimeType = f1.type || "audio/wav";
+        if (f2) {
+          body.consentAudioBase64 = await readAudioAsBase64(f2);
+          body.consentMimeType = f2.type || "audio/wav";
+        }
+      } else if (mode === "design") {
+        body.designPrompt = document.getElementById("designPromptInput").value;
+      } else {
+        body.voiceId = document.getElementById("manualVoiceIdInput").value;
+      }
+      const res = await fetch(`${API}/voice/custom`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.ok) {
+        geminiVoicePresetEl.value = "custom";
+        localStorage.setItem("luna_gemini_voice_preset", "custom");
+        msg.textContent = `Custom voice aktif (${d.label}). Tekan "Tes Suara Luna" di atas untuk mendengarkan.`;
+      } else {
+        msg.textContent = d.error || "Gagal menyimpan custom voice.";
+      }
+    } catch {
+      msg.textContent = "Gagal menghubungi server untuk setup custom voice.";
+    }
+  };
+
+  // Full Voice Mode Overlay (Hands-Free Listening + Full Voice Reply Loop)
+  const voiceOverlay = document.getElementById("voiceOverlay");
+  const lunaOrb = document.getElementById("lunaOrb");
+  const voState = document.getElementById("voState");
+  let fullRec = null;
+
+  function startFullVoiceListen() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      voState.textContent = "Browser belum mendukung mikrofon hands-free";
+      return;
+    }
+    stopSpeaking();
+    const rec = new SR();
+    fullRec = rec;
+    rec.lang = "id-ID";
+    rec.interimResults = true;
+    rec.onstart = () => {
+      lunaOrb.classList.add("listening");
+      voState.textContent = "Luna mendengarkan...";
+      voState.className = "vo-state amber";
+    };
+    rec.onresult = (e) => {
+      const t = Array.from(e.results).map((r) => r[0].transcript).join("");
+      window.__lunaVoCaption.textContent = t;
+      if (e.results[e.results.length - 1].isFinal && t.trim()) {
+        lunaOrb.classList.remove("listening");
+        voState.textContent = "Luna sedang memikirkan...";
+        voState.className = "vo-state";
+        input.value = t.trim();
+        sendText({ fromVoice: true });
+      }
+    };
+    rec.onend = () => {
+      lunaOrb.classList.remove("listening");
+    };
+    try { rec.start(); } catch {}
+  }
+  window.__lunaStartFullListen = startFullVoiceListen;
+
+  function openFullVoiceOverlay() {
+    voiceOverlay.classList.add("open");
+    window.__lunaFullVoiceLoop = true;
+    startFullVoiceListen();
+  }
+  document.getElementById("fullVoiceBtn").onclick = openFullVoiceOverlay;
+  const quickVoiceCard = document.getElementById("quickVoiceCard");
+  if (quickVoiceCard) quickVoiceCard.onclick = openFullVoiceOverlay;
+  document.getElementById("voToggleListenBtn").onclick = () => {
+    window.__lunaFullVoiceLoop = true;
+    startFullVoiceListen();
+  };
+  document.getElementById("voStopAudioBtn").onclick = () => stopSpeaking();
+  document.getElementById("closeVoiceOverlayBtn").onclick = () => {
+    window.__lunaFullVoiceLoop = false;
+    if (fullRec) try { fullRec.stop(); } catch {}
+    stopSpeaking();
+    voiceOverlay.classList.remove("open");
+  };
+
+
+  // === LUNA V3 SURGICAL WIRING (Persistent Chat History + Cek Web + Presisi + Export .md) ===
+  window.__activeConversationId = null;
+  window.__lunaWebSearch = false;
+  window.__lunaPrecisionMode = false;
+
+  const webSearchBtn = document.getElementById("webSearchToggle");
+  const precisionBtn = document.getElementById("precisionToggle");
+  if (webSearchBtn) {
+    webSearchBtn.onclick = () => {
+      window.__lunaWebSearch = !window.__lunaWebSearch;
+      webSearchBtn.classList.toggle("active", window.__lunaWebSearch);
+    };
+  }
+  if (precisionBtn) {
+    precisionBtn.onclick = () => {
+      window.__lunaPrecisionMode = !window.__lunaPrecisionMode;
+      precisionBtn.classList.toggle("active", window.__lunaPrecisionMode);
+    };
+  }
+
+  window.__attachSourcesToRow = (rowEl, sources) => {
+    if (!rowEl || !Array.isArray(sources) || !sources.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "sources-row";
+    sources.forEach((s) => {
+      const a = document.createElement("a");
+      a.className = "source-chip";
+      a.href = s.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = s.title || s.url;
+      wrap.appendChild(a);
+    });
+    rowEl.appendChild(wrap);
+  };
+
+  const historySidebar = document.getElementById("historySidebar");
+  const historyListEl = document.getElementById("historyList");
+  const historyBtn = document.getElementById("historyBtn");
+  const closeHistoryBtn = document.getElementById("closeHistoryBtn");
+
+  async function refreshHistoryList() {
+    if (!historyListEl) return;
+    try {
+      const res = await fetch(`${API}/conversations`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.conversations || [];
+      historyListEl.innerHTML = "";
+      if (!items.length) {
+        historyListEl.innerHTML = '<div class="drawer-meta" style="padding:8px;">Belum ada riwayat tersimpan.</div>';
+        return;
+      }
+      items.forEach((c) => {
+        const row = document.createElement("div");
+        row.className = "hist-item" + (c.id === window.__activeConversationId ? " active" : "");
+        const title = document.createElement("span");
+        title.className = "hist-title";
+        title.textContent = c.title || "Obrolan";
+        title.onclick = () => loadConversationById(c.id);
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "hist-del";
+        del.textContent = "✕";
+        del.title = "Hapus obrolan";
+        del.onclick = async (e) => {
+          e.stopPropagation();
+          await fetch(`${API}/conversations/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          if (window.__activeConversationId === c.id) {
+            window.__activeConversationId = null;
+            if (newChatBtn) newChatBtn.click();
+          }
+          refreshHistoryList();
+        };
+        row.append(title, del);
+        historyListEl.appendChild(row);
+      });
+    } catch {}
+  }
+  window.__refreshHistoryList = refreshHistoryList;
+
+  async function loadConversationById(convId) {
+    try {
+      const res = await fetch(`${API}/conversations/${encodeURIComponent(convId)}/messages`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const msgs = data.messages || [];
+      window.__activeConversationId = convId;
+      conversationHistory = [];
+      chat.innerHTML = "";
+      welcomeState.classList.add("hidden");
+      chat.classList.add("has-messages");
+      msgs.forEach((m) => {
+        if (m.role === "user") {
+          addUserMessage(m.content, []);
+          conversationHistory.push({ role: "user", text: m.content });
+        } else if (m.role === "assistant") {
+          const r = addLunaThinkingRow();
+          finalizeLunaRow(r, m.content, null);
+          conversationHistory.push({ role: "model", text: m.content });
+        }
+      });
+      conversationHistory = conversationHistory.slice(-6);
+      refreshHistoryList();
+      if (window.innerWidth <= 860) historySidebar.classList.remove("open");
+    } catch {}
+  }
+
+  if (historyBtn) {
+    historyBtn.onclick = () => {
+      historySidebar.classList.toggle("open");
+      if (historySidebar.classList.contains("open")) refreshHistoryList();
+    };
+  }
+  if (closeHistoryBtn) closeHistoryBtn.onclick = () => historySidebar.classList.remove("open");
+  if (newChatBtn) {
+    newChatBtn.addEventListener("click", () => {
+      window.__activeConversationId = null;
+      refreshHistoryList();
+    });
+  }
+
+  const exportMdBtn = document.getElementById("exportMdBtn");
+  if (exportMdBtn) {
+    exportMdBtn.onclick = () => {
+      const lines = ["# Transkrip Obrolan Luna", ""];
+      conversationHistory.forEach((t) => {
+        lines.push(t.role === "user" ? `**Kamu:** ${t.text}` : `**Luna:** ${t.text}`);
+        lines.push("");
+      });
+      const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `luna-chat-${new Date().toISOString().slice(0, 10)}.md`;
+      a.click();
+    };
+  }
+
 </script>
 </body>
 </html>

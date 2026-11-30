@@ -49,13 +49,19 @@ export async function getBudgetTotals() {
   const rows = await sql`
     SELECT
       COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('day', NOW()) THEN estimated_cost_idr ELSE 0 END), 0) AS daily_idr,
-      COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN estimated_cost_idr ELSE 0 END), 0) AS monthly_idr
+      COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN estimated_cost_idr ELSE 0 END), 0) AS monthly_idr,
+      COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('day', NOW()) THEN input_tokens + output_tokens ELSE 0 END), 0) AS daily_tokens,
+      COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN input_tokens + output_tokens ELSE 0 END), 0) AS monthly_tokens,
+      COALESCE(COUNT(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN 1 END), 0) AS monthly_requests
     FROM llm_usage
     WHERE status = 'success'
   `;
   return {
     dailySpentIdr: Number(rows[0]?.daily_idr || 0),
-    monthlySpentIdr: Number(rows[0]?.monthly_idr || 0)
+    monthlySpentIdr: Number(rows[0]?.monthly_idr || 0),
+    dailyTokens: Number(rows[0]?.daily_tokens || 0),
+    monthlyTokens: Number(rows[0]?.monthly_tokens || 0),
+    monthlyRequests: Number(rows[0]?.monthly_requests || 0)
   };
 }
 
@@ -124,4 +130,60 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
       value = EXCLUDED.value,
       updated_at = NOW()
   `;
+}
+
+export async function listConversations(limit = 30) {
+  const sql = getSql();
+  const rows = await sql`
+    SELECT c.id, c.title, c.created_at,
+           COALESCE(MAX(m.created_at), c.created_at) AS last_active_at,
+           COUNT(m.id)::int AS message_count
+    FROM conversations c
+    LEFT JOIN messages m ON m.conversation_id = c.id
+    GROUP BY c.id, c.title, c.created_at
+    ORDER BY last_active_at DESC
+    LIMIT ${limit}
+  `;
+  return rows;
+}
+
+export async function ensureConversation(id: string, title: string) {
+  const sql = getSql();
+  const safeTitle = (title || "Obrolan baru").replace(/[\r\n]+/g, " ").trim().slice(0, 72) || "Obrolan baru";
+  await sql`
+    INSERT INTO conversations (id, title, created_at)
+    VALUES (${id}, ${safeTitle}, NOW())
+    ON CONFLICT (id) DO NOTHING
+  `;
+}
+
+export async function saveChatMessage(params: {
+  id: string;
+  conversationId: string;
+  role: "user" | "assistant" | "system";
+  inputMode: "text" | "voice";
+  content: string;
+  linkedTaskId?: string;
+}) {
+  const sql = getSql();
+  await sql`
+    INSERT INTO messages (id, conversation_id, role, input_mode, content, linked_task_id, created_at)
+    VALUES (${params.id}, ${params.conversationId}, ${params.role}, ${params.inputMode}, ${params.content}, ${params.linkedTaskId || null}, NOW())
+  `;
+}
+
+export async function getConversationMessages(conversationId: string) {
+  const sql = getSql();
+  return await sql`
+    SELECT id, role, input_mode, content, linked_task_id, created_at
+    FROM messages
+    WHERE conversation_id = ${conversationId}
+    ORDER BY created_at ASC
+    LIMIT 120
+  `;
+}
+
+export async function deleteConversation(conversationId: string) {
+  const sql = getSql();
+  await sql`DELETE FROM conversations WHERE id = ${conversationId}`;
 }

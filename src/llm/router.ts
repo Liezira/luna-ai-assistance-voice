@@ -61,27 +61,20 @@ export async function callGeminiWithGuards(params: {
   history?: ChatHistoryTurn[];
   responseMode?: ResponseMode;
   maxOutputTokens?: number;
+  webSearch?: boolean;
+  precisionMode?: boolean;
   taskId?: string;
 }) {
   const requestId = `req_${crypto.randomUUID().slice(0, 8)}`;
   const start = Date.now();
-  const dailyCap = Number(process.env.DAILY_BUDGET_CAP_IDR || 5000);
-  const monthlyCap = Number(process.env.MONTHLY_BUDGET_CAP_IDR || 50000);
 
-  // 1. Deterministic Cost Guard (DB-backed, aman di Vercel Serverless)
-  const spent = await getBudgetTotals().catch(() => ({ dailySpentIdr: 0, monthlySpentIdr: 0 }));
-  if (spent.dailySpentIdr >= dailyCap || spent.monthlySpentIdr >= monthlyCap) {
-    return {
-      ok: false as const,
-      errorCode: "BUDGET_LIMIT_REACHED",
-      errorMessage: `Batas pemakaian tercapai (Hari ini Rp${spent.dailySpentIdr}/${dailyCap}, Bulan ini Rp${spent.monthlySpentIdr}/${monthlyCap}).`
-    };
-  }
+  // 1. Cost & Token Tracker Only (tanpa hard block sesuai preferensi owner)
 
   // 2. Model-Tier Placement & Output Cap
   const { fastModel, strongModel } = getModelPlacementInfo();
   const hasAttachments = Boolean(params.attachments && params.attachments.length > 0);
-  const modelId = params.purpose === "voice_triage" && !hasAttachments ? fastModel : strongModel;
+  const modelId = params.precisionMode || params.webSearch || hasAttachments || params.purpose !== "voice_triage" ? strongModel : fastModel;
+  const temperature = params.precisionMode ? 0.15 : 0.35;
   const maxOutputTokens = resolveOutputTokenLimit({
     purpose: params.purpose,
     responseMode: params.responseMode,
@@ -111,7 +104,8 @@ export async function callGeminiWithGuards(params: {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: params.systemPrompt }] },
       contents,
-      generationConfig: { temperature: 0.4, maxOutputTokens }
+      ...(params.webSearch ? { tools: [{ google_search: {} }] } : {}),
+      generationConfig: { temperature, maxOutputTokens }
     }),
     signal: AbortSignal.timeout(45_000)
   });
@@ -149,5 +143,12 @@ export async function callGeminiWithGuards(params: {
     latencyMs
   }).catch(() => {});
 
-  return { ok: true as const, content: text, modelId, inputTokens, outputTokens, estimatedCostIdr, latencyMs, maxOutputTokens };
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const sources = Array.isArray(chunks)
+    ? chunks
+        .map((ch: any) => ({ title: ch?.web?.title || "", url: ch?.web?.uri || "" }))
+        .filter((s: any) => s.url)
+        .slice(0, 5)
+    : [];
+  return { ok: true as const, content: text, modelId, inputTokens, outputTokens, estimatedCostIdr, latencyMs, maxOutputTokens, sources };
 }
