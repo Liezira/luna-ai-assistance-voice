@@ -1296,6 +1296,84 @@
     #historySidebar.open { position: fixed; inset: 56px 0 0 0; width: 100%; z-index: 29; border-right: none; }
   }
 
+
+  /* === PROFESSIONAL SMOOTH MOTION & MICRO-INTERACTIONS (Transform & Opacity Only) === */
+  :root {
+    --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  @keyframes lunaFadeUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes lunaPanelInRight {
+    from { opacity: 0; transform: translateX(18px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes lunaPanelInLeft {
+    from { opacity: 0; transform: translateX(-18px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes lunaOverlayIn {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes lunaOrbRipple {
+    0% { transform: scale(1); opacity: 0.45; }
+    100% { transform: scale(1.48); opacity: 0; }
+  }
+
+  .msg-row {
+    animation: lunaFadeUp 260ms var(--ease-out-expo) both;
+  }
+  .welcome {
+    animation: lunaFadeUp 340ms var(--ease-out-expo) both;
+  }
+  .starter-card {
+    transition: transform 200ms var(--ease-out-expo), border-color 180ms ease, background-color 180ms ease, box-shadow 220ms ease;
+  }
+  .starter-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  }
+  .starter-card:active, .btn:active:not(:disabled), .icon-label-btn:active:not(:disabled), .mode-pill:active, .send-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .btn, .icon-label-btn, .mode-pill, .art-btn, .artifact-chip, .hist-item, .source-chip {
+    transition: transform 140ms var(--ease-out-expo), background-color 160ms ease, border-color 160ms ease, color 160ms ease, opacity 160ms ease;
+  }
+  aside.open, #artifactPanel.open {
+    animation: lunaPanelInRight 240ms var(--ease-out-expo) both;
+  }
+  #historySidebar.open {
+    animation: lunaPanelInLeft 240ms var(--ease-out-expo) both;
+  }
+  .drawer-panel.active {
+    animation: lunaFadeUp 200ms var(--ease-out-expo) both;
+  }
+  #voiceOverlay.open {
+    animation: lunaOverlayIn 240ms var(--ease-out-expo) both;
+  }
+  .luna-orb {
+    position: relative;
+  }
+  .luna-orb.listening::before, .luna-orb.speaking::before {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 2px solid rgba(245, 158, 11, 0.55);
+    animation: lunaOrbRipple 1.6s var(--ease-out-expo) infinite;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .msg-row, .welcome, aside.open, #artifactPanel.open, #historySidebar.open,
+    .drawer-panel.active, #voiceOverlay.open, .luna-orb.listening::before, .luna-orb.speaking::before {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
 </style>
 </head>
 <body>
@@ -2600,10 +2678,15 @@
       }
 
       if (d.budget) {
-        const remDaily = Math.max(0, d.budget.dailyCapIdr - d.budget.dailySpentIdr);
-        const remMonthly = Math.max(0, d.budget.monthlyCapIdr - d.budget.monthlySpentIdr);
+        const dailyIdr = Number(d.budget.dailySpentIdr || 0).toFixed(2);
+        const monthlyIdr = Number(d.budget.monthlySpentIdr || 0).toFixed(2);
+        const dailyTok = Number(d.budget.dailyTokens || 0).toLocaleString("id-ID");
+        const monthlyTok = Number(d.budget.monthlyTokens || 0).toLocaleString("id-ID");
+        const monthlyReq = Number(d.budget.monthlyRequests || 0);
         document.getElementById("budgetBox").textContent =
-          `Harian: Rp${d.budget.dailySpentIdr} / Rp${d.budget.dailyCapIdr} (sisa Rp${remDaily})\nBulanan: Rp${d.budget.monthlySpentIdr} / Rp${d.budget.monthlyCapIdr} (sisa Rp${remMonthly})`;
+          `Hari ini: Rp${dailyIdr} (${dailyTok} token)
+` +
+          `Bulan ini: Rp${monthlyIdr} (${monthlyTok} token · ${monthlyReq} req)`;
       }
     } catch {}
   }
