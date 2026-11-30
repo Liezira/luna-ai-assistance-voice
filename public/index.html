@@ -1374,6 +1374,22 @@
     }
   }
 
+
+  /* === LUNA V4 LIVE PROGRESS BAR & COMPOSER LOCK === */
+  .proc-banner {
+    display: none; align-items: center; gap: 10px; padding: 8px 14px;
+    border-radius: 12px; border: 1px solid var(--ice-border); background: var(--ice-soft);
+    color: #dbeafe; font-size: 12.5px; font-family: var(--font-mono); margin-bottom: 8px;
+  }
+  .proc-banner.visible { display: flex; }
+  .proc-spinner {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid rgba(147, 197, 253, 0.35); border-top-color: var(--ice);
+    animation: lunaSpin 0.75s linear infinite; flex-shrink: 0;
+  }
+  @keyframes lunaSpin { to { transform: rotate(360deg); } }
+  .composer-box.locked { opacity: 0.65; pointer-events: none; }
+
 </style>
 </head>
 <body>
@@ -1488,7 +1504,8 @@
 
       <div class="composer-wrap">
         <div class="composer-inner">
-          <div class="composer-box">
+          <div id="procBanner" class="proc-banner" role="status" aria-live="polite"><span class="proc-spinner"></span><span id="procBannerText">Memproses permintaan...</span></div>
+          <div id="composerBox" class="composer-box">
             <div id="attachmentList" class="attachment-strip" aria-label="File terlampir"></div>
             <div id="attachErr" class="attach-err" role="alert"></div>
 
@@ -3551,6 +3568,57 @@
       a.click();
     };
   }
+
+
+  // === LUNA V4 LIVE PROGRESS TRACKER & COMPOSER LOCK ===
+  const procBanner = document.getElementById("procBanner");
+  const procBannerText = document.getElementById("procBannerText");
+  const composerBoxEl = document.getElementById("composerBox");
+  let procStageTimer = null;
+
+  function setProcessingLock(active, initialLabel) {
+    if (procStageTimer) { clearInterval(procStageTimer); procStageTimer = null; }
+    if (composerBoxEl) composerBoxEl.classList.toggle("locked", active);
+    if (input) input.disabled = active;
+    if (sendBtn) sendBtn.disabled = active || !input.value.trim();
+    if (procBanner) procBanner.classList.toggle("visible", active);
+    if (!active) return;
+
+    const stages = [
+      initialLabel || "Memeriksa konteks & memori Drive...",
+      "Menentukan rute agen & memverifikasi sumber...",
+      "Menjalankan penalaran model & menyusun jawaban..."
+    ];
+    let idx = 0;
+    if (procBannerText) procBannerText.textContent = stages[0];
+    procStageTimer = setInterval(() => {
+      idx = Math.min(idx + 1, stages.length - 1);
+      if (procBannerText) procBannerText.textContent = stages[idx];
+    }, 2200);
+  }
+
+  // Wrap sendText cleanly to enforce lock + live progress banner
+  const __origSendText = sendText;
+  sendText = async function(options = {}) {
+    if (isSending) return;
+    setProcessingLock(true, "Memeriksa konteks & memori Drive...");
+    try {
+      await __origSendText(options);
+    } finally {
+      setProcessingLock(false);
+    }
+  };
+
+  // Auto-poll Codi jobs when any job is queued/running
+  setInterval(async () => {
+    try {
+      if (!navigator.onLine) return;
+      const box = document.getElementById("jobsBox");
+      if (box && /queued|running/i.test(box.textContent || "")) {
+        if (typeof refreshJobsAndApprovals === "function") refreshJobsAndApprovals();
+      }
+    } catch {}
+  }, 6000);
 
 </script>
 </body>

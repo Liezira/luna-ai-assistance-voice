@@ -187,3 +187,39 @@ export async function deleteConversation(conversationId: string) {
   const sql = getSql();
   await sql`DELETE FROM conversations WHERE id = ${conversationId}`;
 }
+
+export async function recordAgentExecution(entry: {
+  id: string;
+  traceId: string;
+  agentId: string;
+  stage: string;
+  status: "running" | "succeeded" | "failed";
+  modelId?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  latencyMs?: number;
+  summary?: string;
+}) {
+  const sql = getSql();
+  await sql`
+    INSERT INTO agent_executions (id, trace_id, agent_id, stage, status, model_id, input_tokens, output_tokens, latency_ms, summary)
+    VALUES (${entry.id}, ${entry.traceId}, ${entry.agentId}, ${entry.stage}, ${entry.status}, ${entry.modelId || null}, ${entry.inputTokens || 0}, ${entry.outputTokens || 0}, ${entry.latencyMs || 0}, ${entry.summary || null})
+    ON CONFLICT (id) DO UPDATE SET
+      status = EXCLUDED.status,
+      model_id = EXCLUDED.model_id,
+      input_tokens = EXCLUDED.input_tokens,
+      output_tokens = EXCLUDED.output_tokens,
+      latency_ms = EXCLUDED.latency_ms,
+      summary = EXCLUDED.summary
+  `;
+}
+
+export async function listRecentAgentExecutions(limit = 20) {
+  const sql = getSql();
+  return await sql`
+    SELECT id, trace_id, agent_id, stage, status, model_id, input_tokens, output_tokens, latency_ms, summary, created_at
+    FROM agent_executions
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+}

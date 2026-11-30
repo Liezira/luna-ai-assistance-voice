@@ -24,6 +24,8 @@ import {
   type ResponseMode
 } from "./llm/router.js";
 import { dispatchCodiWorkflow } from "./codi/github-dispatch.js";
+import { AGENT_REGISTRY, isExplicitCodiActionCommand, isMultiAgentWorkflowRequest, isReadOnlyAuditRequest } from "./agents/registry.js";
+import { buildReadOnlyAuditSnapshot, runMultiAgentOrchestration } from "./agents/orchestrator.js";
 import { getVoiceConfigState, setupCustomLunaVoice, synthesizeLunaSpeech } from "./voice/gemini-tts.js";
 import { getIndexHtml, getManifestJson } from "./static/frontend.js";
 import { sanitizeHistory, validateAttachments } from "./chat/attachments.js";
@@ -47,6 +49,13 @@ function getSkillLoader(): LazySkillLoader {
 }
 
 // Public health check
+
+// Agent Registry & Read-Only Technical Audit Evidence Endpoints
+api.get("/agents/status", async (c) => {
+  const snapshot = await buildReadOnlyAuditSnapshot();
+  return c.json(snapshot);
+});
+
 api.get("/health", (c) => c.json({ ok: true, service: "luna-codi-vercel-ready" }));
 
 // Owner Auth
@@ -434,7 +443,7 @@ api.post("/chat", async (c) => {
     }
   }
 
-  const wantsCoding = attachments.length === 0 && /\b(codi|buat fitur|fix bug|github|pull request|pr)\b/i.test(text);
+  const wantsCoding = isExplicitCodiActionCommand(text);
   if (wantsCoding) {
     const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 26) || "update";
     const featureBranch = `feat/${slug}`;
@@ -464,7 +473,65 @@ api.post("/chat", async (c) => {
     }
   }
 
-  const promptForContext = text || attachments.map((a) => a.name).join(" ");
+  // 1) Read-Only Technical Audit Handler (NO DB/Drive/GitHub side effects!)
+  if (isReadOnlyAuditRequest(text)) {
+    const snapshot = await buildReadOnlyAuditSnapshot();
+    const auditSystem =
+      "You are acting as an independent Technical Auditor evaluating Luna's REAL runtime architecture. " +
+      "Follow EVERY rule in the user's audit prompt strictly. Use ONLY the verified runtime snapshot below as factual evidence; " +
+      "never invent files, logs, or traces not present in the snapshot. Mark anything absent as UNVERIFIED or NOT IMPLEMENTED. " +
+      "Never expose API keys or credentials. Do not use em-dash characters.\n\n" +
+      "[VERIFIED RUNTIME AUDIT SNAPSHOT - READ-ONLY]\n" +
+      JSON.stringify(snapshot, null, 2);
+
+    const auditLlm = await callGeminiWithGuards({
+      purpose: "specialist",
+      systemPrompt: auditSystem,
+      userPrompt: text,
+      precisionMode: true,
+      maxOutputTokens: 3500
+    });
+
+    if (!auditLlm.ok) {
+      return c.json({ reply: `Audit belum bisa dijalankan: ${auditLlm.errorMessage}`, errorCode: auditLlm.errorCode }, 200);
+    }
+    return c.json({
+      conversationId,
+      reply: auditLlm.content,
+      meta: {
+        modelId: auditLlm.modelId,
+        latencyMs: auditLlm.latencyMs,
+        loadedSkills: ["audit-readonly"],
+        loadedMemoryFiles: [],
+        responseMode: "text"
+      }
+    });
+  }
+
+  // 2) Real Multi-Agent Orchestration (Parallel Aria/Ray/Kei -> Sequential Ayling -> Izumi)
+  if (isMultiAgentWorkflowRequest(text)) {
+    const orch = await runMultiAgentOrchestration({ objective: text, readOnly: false });
+    const traceSummary = orch.steps
+      .map((s) => `- ${s.agentId} (${s.stage}) | ${s.executionId} | ${s.status} | ${s.latencyMs}ms`)
+      .join("\n");
+    const finalReply = `${orch.finalOutput}\n\n### Jejak Orkestrasi (${orch.traceId})\n${traceSummary}`;
+    return c.json({
+      conversationId,
+      reply: finalReply,
+      traceId: orch.traceId,
+      agentSteps: orch.steps.map(({ executionId, agentId, stage, status, latencyMs }) => ({
+        executionId, agentId, stage, status, latencyMs
+      })),
+      meta: {
+        modelId: orch.steps[orch.steps.length - 1]?.modelId,
+        loadedSkills: orch.steps.map((s) => s.agentId),
+        loadedMemoryFiles: [],
+        responseMode
+      }
+    });
+  }
+
+    const promptForContext = text || attachments.map((a) => a.name).join(" ");
 
   // Parallel: Lazy Skill Loader + Google Drive Lazy Memory Read + optional Neon Sliding Window fallback
   const [bundle, driveMemory, driveAgent, dbHistory] = await Promise.all([
