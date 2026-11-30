@@ -30,7 +30,7 @@ export function resolveOutputTokenLimit(params: {
   return params.purpose === "voice_triage" ? 320 : 2048;
 }
 
-async function resolveActiveGeminiKey(): Promise<string> {
+export async function resolveActiveGeminiKey(): Promise<string> {
   const row = await getActiveEncryptedKey().catch(() => null);
   if (row) {
     if (row.status === "misconfigured") throw new Error("API key tersimpan perlu diperiksa kembali. Perbarui lewat tab Setup & Key.");

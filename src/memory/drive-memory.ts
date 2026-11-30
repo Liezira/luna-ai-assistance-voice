@@ -49,25 +49,6 @@ export interface AppendLearningResult {
   error?: string;
 }
 
-interface CachedAgentEntry {
-  content: string;
-  expiresAtMs: number;
-}
-
-const agentFileCache = new Map<string, CachedAgentEntry>();
-let cachedAgentsFolderId: { id: string; expiresAtMs: number } | null = null;
-const AGENT_CACHE_TTL_MS = 5 * 60 * 1000;
-
-const AGENT_TRIGGERS: Array<{ file: string; pattern: RegExp }> = [
-  { file: "AGENT_AYLING.md", pattern: /\b(ayling|blueprint|arsitektur|architecture|schema|database|adr|roadmap|spec|wbs)\b/i },
-  { file: "AGENT_NIA.md", pattern: /\b(nia|ui|ux|desain|design|wireframe|layout|token|tailwind|dashboard|komponen|visual)\b/i },
-  { file: "AGENT_IZUMI.md", pattern: /\b(izumi|dokumentasi|docs|readme|changelog|copywriting|caption|artikel|thread|skrip)\b/i },
-  { file: "AGENT_AKARI.md", pattern: /\b(akari|bisnis|business|pricing|harga|monetisasi|icp|kompetitor|pasar|marketing|brand|konten)\b/i },
-  { file: "AGENT_KEI.md", pattern: /\b(kei|qa|qc|test|testing|bug|audit|keamanan|security|review|diff|celah)\b/i },
-  { file: "AGENT_ARIA.md", pattern: /\b(aria|riset|research|bandingkan|benchmark|tren|alternatif|referensi)\b/i },
-  { file: "AGENT_RAY.md", pattern: /\b(ray|advisor|risiko|prioritas|strategi|kritik|evaluasi)\b/i }
-];
-
 interface CachedToken {
   accessToken: string;
   expiresAtMs: number;
@@ -373,97 +354,6 @@ export async function loadRelevantDriveMemory(
   }
 }
 
-async function findAgentsSubfolderId(
-  token: string,
-  rootFolderId: string,
-  fetchImpl: typeof fetch
-): Promise<string | null> {
-  if (cachedAgentsFolderId && Date.now() < cachedAgentsFolderId.expiresAtMs) {
-    return cachedAgentsFolderId.id;
-  }
-
-  const q = encodeURIComponent(
-    `'${rootFolderId}' in parents and name = 'AGENTS' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
-  );
-  const res = await fetchImpl(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`,
-    {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000)
-    }
-  );
-  if (!res.ok) return null;
-
-  const json = (await res.json()) as { files?: Array<{ id: string }> };
-  const id = json.files?.[0]?.id || null;
-  if (id) {
-    cachedAgentsFolderId = { id, expiresAtMs: Date.now() + AGENT_CACHE_TTL_MS };
-  }
-  return id;
-}
-
-export async function loadDriveTeamAgent(
-  userText: string,
-  fetchImpl: typeof fetch = fetch
-): Promise<{ loadedAgents: string[]; agentPrompt: string }> {
-  if (!isDriveMemoryConfigured()) return { loadedAgents: [], agentPrompt: "" };
-  const matched = AGENT_TRIGGERS.find((agent) => agent.pattern.test(userText));
-  if (!matched) return { loadedAgents: [], agentPrompt: "" };
-
-  const targetFiles = [matched.file];
-  if (matched.file === "AGENT_NIA.md" || matched.file === "AGENT_IZUMI.md") {
-    targetFiles.push("AGENT_ANTISLOP.md");
-  }
-
-  const { folderId } = getDriveConfig();
-  const token = await getDriveAccessToken(fetchImpl);
-  const agentsFolderId = await findAgentsSubfolderId(token, folderId, fetchImpl);
-  if (!agentsFolderId) return { loadedAgents: [], agentPrompt: "" };
-
-  const loadedAgents: string[] = [];
-  const chunks: string[] = [];
-
-  for (const fileName of targetFiles) {
-    const cached = agentFileCache.get(fileName);
-    if (cached && Date.now() < cached.expiresAtMs) {
-      loadedAgents.push(fileName);
-      chunks.push(cached.content);
-      continue;
-    }
-
-    const q = encodeURIComponent(`'${agentsFolderId}' in parents and name = '${fileName}' and trashed = false`);
-    const listRes = await fetchImpl(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,mimeType)&pageSize=1`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10_000)
-      }
-    );
-    if (!listRes.ok) continue;
-
-    const listJson = (await listRes.json()) as { files?: DriveFileMeta[] };
-    const meta = listJson.files?.[0];
-    if (!meta) continue;
-
-    const isGoogleDoc = meta.mimeType === "application/vnd.google-apps.document";
-    const readUrl = isGoogleDoc
-      ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(meta.id)}/export?mimeType=text%2Fplain`
-      : `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(meta.id)}?alt=media`;
-    const fileRes = await fetchImpl(readUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (!fileRes.ok) continue;
-
-    const text = (await fileRes.text()).trim().slice(0, 2400);
-    agentFileCache.set(fileName, { content: text, expiresAtMs: Date.now() + AGENT_CACHE_TTL_MS });
-    loadedAgents.push(fileName);
-    chunks.push(text);
-  }
-
-  return { loadedAgents, agentPrompt: chunks.join("\n\n") };
-}
-
 export async function appendControlledLearning(
   params: { category: unknown; summary: unknown },
   fetchImpl: typeof fetch = fetch
@@ -569,4 +459,88 @@ export async function appendControlledLearning(
     };
   }
 }
-  
+
+// --- Dynamic Read-Only Team Agents Loader (AGENTS/ subfolder) ---
+const agentFileCache = new Map<string, { content: string; expiresAtMs: number }>();
+let cachedAgentsFolderId: { id: string; expiresAtMs: number } | null = null;
+const AGENT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const AGENT_TRIGGERS: Array<{ name: string; file: string; pattern: RegExp }> = [
+  { name: "Ayling", file: "AGENT_AYLING.md", pattern: /\b(ayling|blueprint|arsitektur|architecture|schema|database|adr|roadmap|spec|wbs|rencana)\b/i },
+  { name: "Nia", file: "AGENT_NIA.md", pattern: /\b(nia|ui|ux|desain|design|wireframe|layout|token|tailwind|dashboard|komponen|visual|tampilan)\b/i },
+  { name: "Izumi", file: "AGENT_IZUMI.md", pattern: /\b(izumi|dokumentasi|docs|readme|changelog|copywriting|caption|artikel|thread|skrip)\b/i },
+  { name: "Akari", file: "AGENT_AKARI.md", pattern: /\b(akari|bisnis|business|pricing|harga|monetisasi|icp|kompetitor|pasar|marketing|brand|konten)\b/i },
+  { name: "Kei", file: "AGENT_KEI.md", pattern: /\b(kei|qa|qc|test|testing|bug|audit|keamanan|security|review|diff|celah)\b/i },
+  { name: "Aria", file: "AGENT_ARIA.md", pattern: /\b(aria|riset|research|bandingkan|benchmark|tren|alternatif|referensi)\b/i },
+  { name: "Ray", file: "AGENT_RAY.md", pattern: /\b(ray|advisor|risiko|prioritas|strategi|kritik|evaluasi)\b/i }
+];
+
+async function findAgentsSubfolderId(token: string, rootFolderId: string): Promise<string | null> {
+  if (cachedAgentsFolderId && Date.now() < cachedAgentsFolderId.expiresAtMs) return cachedAgentsFolderId.id;
+  const q = encodeURIComponent(
+    `'${rootFolderId}' in parents and name = 'AGENTS' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  );
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { files?: Array<{ id: string }> };
+  const id = json.files?.[0]?.id || null;
+  if (id) cachedAgentsFolderId = { id, expiresAtMs: Date.now() + AGENT_CACHE_TTL_MS };
+  return id;
+}
+
+export async function loadDriveTeamAgent(userText: string): Promise<{ loadedAgents: string[]; agentPrompt: string }> {
+  if (!isDriveMemoryConfigured()) return { loadedAgents: [], agentPrompt: "" };
+  const matched = AGENT_TRIGGERS.find((a) => a.pattern.test(userText));
+  if (!matched) return { loadedAgents: [], agentPrompt: "" };
+
+  // Pola arsitektur Luna -> Ayling -> spesialis: Ayling ikut sebagai koordinator teknis bila tugas bukan sekadar obrolan ringan
+  const targets: Array<{ name: string; file: string }> = [];
+  if (matched.file !== "AGENT_AYLING.md" && ["AGENT_NIA.md", "AGENT_KEI.md", "AGENT_AKARI.md"].includes(matched.file)) {
+    targets.push({ name: "Ayling", file: "AGENT_AYLING.md" });
+  }
+  targets.push({ name: matched.name, file: matched.file });
+  if (matched.file === "AGENT_NIA.md" || matched.file === "AGENT_IZUMI.md") {
+    targets.push({ name: "Anti-Slop", file: "AGENT_ANTISLOP.md" });
+  }
+
+  const { folderId } = getDriveConfig();
+  const token = await getDriveAccessToken();
+  const agentsFolderId = await findAgentsSubfolderId(token, folderId);
+  if (!agentsFolderId) return { loadedAgents: [], agentPrompt: "" };
+
+  const loadedAgents: string[] = [];
+  const chunks: string[] = [];
+
+  for (const item of targets) {
+    const cached = agentFileCache.get(item.file);
+    if (cached && Date.now() < cached.expiresAtMs) {
+      loadedAgents.push(item.name);
+      chunks.push(cached.content);
+      continue;
+    }
+    const q = encodeURIComponent(`'${agentsFolderId}' in parents and name = '${item.file}' and trashed = false`);
+    const listRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,mimeType)&pageSize=1`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!listRes.ok) continue;
+    const listJson = (await listRes.json()) as { files?: DriveFileMeta[] };
+    const meta = listJson.files?.[0];
+    if (!meta) continue;
+
+    const isDoc = meta.mimeType === "application/vnd.google-apps.document";
+    const readUrl = isDoc
+      ? `https://www.googleapis.com/drive/v3/files/${meta.id}/export?mimeType=text/plain`
+      : `https://www.googleapis.com/drive/v3/files/${meta.id}?alt=media`;
+    const fileRes = await fetch(readUrl, { headers: { Authorization: `Bearer ${token}` } });
+    if (!fileRes.ok) continue;
+
+    const text = (await fileRes.text()).trim().slice(0, 1800);
+    agentFileCache.set(item.file, { content: text, expiresAtMs: Date.now() + AGENT_CACHE_TTL_MS });
+    loadedAgents.push(item.name);
+    chunks.push(text);
+  }
+
+  return { loadedAgents, agentPrompt: chunks.join("\n\n") };
+}

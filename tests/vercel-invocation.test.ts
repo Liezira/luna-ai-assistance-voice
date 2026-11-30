@@ -12,7 +12,6 @@ import {
   containsSensitiveSecret,
   createServiceAccountJwt,
   formatLearningEntry,
-  loadDriveTeamAgent,
   loadRelevantDriveMemory,
   MAX_MEMORY_CHARS,
   parseQuickLearnTrigger,
@@ -190,38 +189,6 @@ test("Drive Memory pure logic: secret blocker, quick trigger, relevance selector
     assert.deepEqual(mem.loadedFiles, ["INDEX", "LEARNING_LOG.md"]);
     assert.match(mem.content, /Ringkasan Index Google Doc/);
     assert.match(mem.content, /Learning Log/);
-
-    const agentFetchCalls: string[] = [];
-    const agentFetch: typeof fetch = async (input, init) => {
-      const url = String(input);
-      agentFetchCalls.push(url);
-      if (url.includes("oauth2.googleapis.com/token")) {
-        return new Response(JSON.stringify({ access_token: "mock_token", expires_in: 3600 }), { status: 200 });
-      }
-      if (url.includes("/drive/v3/files?q=")) {
-        const query = new URL(url).searchParams.get("q") || "";
-        if (query.includes("name = 'AGENTS'")) {
-          return new Response(JSON.stringify({ files: [{ id: "agents_folder", name: "AGENTS" }] }), { status: 200 });
-        }
-        if (query.includes("AGENT_NIA.md")) {
-          return new Response(JSON.stringify({ files: [{ id: "nia_id", name: "AGENT_NIA.md", mimeType: "text/markdown" }] }), { status: 200 });
-        }
-        if (query.includes("AGENT_ANTISLOP.md")) {
-          return new Response(JSON.stringify({ files: [{ id: "antislop_id", name: "AGENT_ANTISLOP.md", mimeType: "text/markdown" }] }), { status: 200 });
-        }
-      }
-      if (url.includes("/files/nia_id?alt=media")) return new Response("Instruksi Nia", { status: 200 });
-      if (url.includes("/files/antislop_id?alt=media")) return new Response("Instruksi anti-slop", { status: 200 });
-      return new Response("Not Found", { status: 404 });
-    };
-
-    const agents = await loadDriveTeamAgent("Tolong desain dashboard Tailwind", agentFetch);
-    assert.deepEqual(agents.loadedAgents, ["AGENT_NIA.md", "AGENT_ANTISLOP.md"]);
-    assert.equal(agents.agentPrompt, "Instruksi Nia\n\nInstruksi anti-slop");
-    const callsBeforeCachedRead = agentFetchCalls.length;
-    const cachedAgents = await loadDriveTeamAgent("Buat layout dashboard", agentFetch);
-    assert.deepEqual(cachedAgents.loadedAgents, ["AGENT_NIA.md", "AGENT_ANTISLOP.md"]);
-    assert.equal(agentFetchCalls.length, callsBeforeCachedRead);
 
     const appended = await appendControlledLearning(
       { category: "preference", summary: "selalu pakai Tailwind v4 untuk proyek baru" },

@@ -19,6 +19,7 @@ import {
   type ResponseMode
 } from "./llm/router.js";
 import { dispatchCodiWorkflow } from "./codi/github-dispatch.js";
+import { getVoiceConfigState, setupCustomLunaVoice, synthesizeLunaSpeech } from "./voice/gemini-tts.js";
 import { getIndexHtml, getManifestJson } from "./static/frontend.js";
 import { sanitizeHistory, validateAttachments } from "./chat/attachments.js";
 import {
@@ -319,6 +320,37 @@ api.post("/approvals/:id/decide", async (c) => {
 });
 
 // Main Luna Chat + Voice, File, & Drive Memory Dispatch
+
+// Gemini 3.8 Flash TTS & Custom Voice Setup
+api.get("/voice/settings", async (c) => {
+  const state = await getVoiceConfigState();
+  return c.json(state);
+});
+
+api.post("/voice/speak", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const text = String(body.text || "").trim();
+  const presetId = typeof body.presetId === "string" ? body.presetId : "luna_warm";
+  const result = await synthesizeLunaSpeech({ text, presetId });
+  return c.json(result, 200);
+});
+
+api.post("/voice/custom", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const mode = body.mode === "design" || body.mode === "upload" ? body.mode : "voice_id";
+  const result = await setupCustomLunaVoice({
+    mode,
+    label: typeof body.label === "string" ? body.label : undefined,
+    voiceId: typeof body.voiceId === "string" ? body.voiceId : undefined,
+    designPrompt: typeof body.designPrompt === "string" ? body.designPrompt : undefined,
+    sampleAudioBase64: typeof body.sampleAudioBase64 === "string" ? body.sampleAudioBase64 : undefined,
+    sampleMimeType: typeof body.sampleMimeType === "string" ? body.sampleMimeType : undefined,
+    consentAudioBase64: typeof body.consentAudioBase64 === "string" ? body.consentAudioBase64 : undefined,
+    consentMimeType: typeof body.consentMimeType === "string" ? body.consentMimeType : undefined
+  });
+  return c.json(result, result.ok ? 200 : 400);
+});
+
 api.post("/chat", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -400,11 +432,11 @@ api.post("/chat", async (c) => {
 
   const promptForContext = text || attachments.map((a) => a.name).join(" ");
 
-  // Parallel: Lazy Skill Loader + Google Drive Memory & Agent Reads + optional Neon Sliding Window fallback
+  // Parallel: Lazy Skill Loader + Google Drive Lazy Memory Read + optional Neon Sliding Window fallback
   const [bundle, driveMemory, driveAgent, dbHistory] = await Promise.all([
     Promise.resolve(getSkillLoader().resolve(promptForContext)),
-    loadRelevantDriveMemory(text).catch(() => ({ configured: false, loadedFiles: [], content: "" })),
-    loadDriveTeamAgent(text).catch(() => ({ loadedAgents: [], agentPrompt: "" })),
+    loadRelevantDriveMemory(promptForContext),
+    loadDriveTeamAgent(promptForContext).catch(() => ({ loadedAgents: [] as string[], agentPrompt: "" })),
     history.length === 0 && process.env.DATABASE_URL ? getRecentMessages(6).catch(() => []) : Promise.resolve([])
   ]);
 
@@ -412,24 +444,25 @@ api.post("/chat", async (c) => {
     history = dbHistory;
   }
 
-  const baseSystem =
-    responseMode === "voice"
-      ? "Kamu adalah Luna, asisten AI pribadi yang hangat, cerdas, dan natural dalam Bahasa Indonesia. Karena mode balasan suara aktif, jawab singkat dan padat dalam 2 sampai 3 kalimat saja tanpa daftar panjang atau format rumit agar nyaman didengar lewat suara."
-      : "Kamu adalah Luna, asisten AI pribadi yang hangat, cerdas, natural, dan langsung ke inti dalam Bahasa Indonesia. Gunakan format Markdown yang rapi (poin, bold, atau blok kode) saat membantu keterbacaan.";
-
-  const systemParts = [baseSystem];
+  const baseSystem = "Kamu adalah Luna, satu-satunya suara dan antarmuka percakapan bagi founder. Seluruh tim spesialis (Ayling untuk PM & Arsitektur, Nia untuk UI/UX, Izumi untuk Dokumentasi & Copywriting, Akari untuk Bisnis, Kei untuk QA & Security, Aria untuk Riset, Ray untuk Advisor, dan Codi untuk Coding GitHub) bekerja diam-diam di balik layar membantumu lewat pola Luna -> Ayling -> spesialis terkait. ATURAN KERAS BOUNDARY: Jangan pernah berganti persona atau memperkenalkan diri sebagai Ayling/Nia/Izumi/agen lain. Seluruh jawaban wajib disampaikan oleh Luna ('aku') dengan hangat, ringkas, dan natural dalam Bahasa Indonesia. Jika user menanyakan keberadaan agen lain (misalnya 'Ayling mana?'), jawab sebagai Luna bahwa agen tersebut aktif di antara tim balik layar kamu dan tanyakan apa yang ingin dibahas. Jangan memakai karakter em-dash." + (responseMode === "voice" ? " Karena ini mode suara, jawab ringkas 2 sampai 3 kalimat nyaman didengar tanpa membaca simbol markdown." : "");
+  const systemParts: string[] = [baseSystem];
   if (driveAgent.agentPrompt) {
-    systemParts.push(`[TIM AGEN AKTIF DARI DRIVE]\n${driveAgent.agentPrompt}`);
+    systemParts.push(`[PANDUAN TIM BALIK LAYAR - JANGAN BERGANTI PERSONA, TETAP JAWAB SEBAGAI LUNA]
+${driveAgent.agentPrompt}`);
   } else if (bundle.systemAppendix) {
-    systemParts.push(bundle.systemAppendix);
+    systemParts.push(`[PANDUAN TIM BALIK LAYAR - JANGAN BERGANTI PERSONA, TETAP JAWAB SEBAGAI LUNA]
+${bundle.systemAppendix}`);
   }
   if (driveMemory.content) {
-    systemParts.push(`[MEMORI DRIVE AKTIF]\n${driveMemory.content}`);
+    systemParts.push(`[MEMORI DRIVE AKTIF]
+${driveMemory.content}`);
   }
-  const systemPrompt = systemParts.join("\n\n");
+  const systemPrompt = systemParts.join("
+
+");
 
   const purpose =
-    attachments.length > 0 || bundle.loadedSkills.length > 0 ? "specialist" : "voice_triage";
+    attachments.length > 0 || bundle.loadedSkills.length > 0 || driveAgent.loadedAgents.length > 0 ? "specialist" : "voice_triage";
   const maxOutputTokens = responseMode === "voice" ? 320 : 2048;
 
   const llm = await callGeminiWithGuards({
@@ -451,7 +484,7 @@ api.post("/chat", async (c) => {
     meta: {
       modelId: llm.modelId,
       latencyMs: llm.latencyMs,
-      loadedSkills: bundle.loadedSkills,
+      loadedSkills: driveAgent.loadedAgents.length > 0 ? driveAgent.loadedAgents : bundle.loadedSkills,
       loadedMemoryFiles: driveMemory.loadedFiles,
       tokensSaved: bundle.tokensSavedVsFullLoad,
       responseMode,
