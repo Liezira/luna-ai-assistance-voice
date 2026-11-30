@@ -457,9 +457,7 @@ ${bundle.systemAppendix}`);
     systemParts.push(`[MEMORI DRIVE AKTIF]
 ${driveMemory.content}`);
   }
-  const systemPrompt = systemParts.join("
-
-");
+  const systemPrompt = systemParts.join("\n\n");
 
   const purpose =
     attachments.length > 0 || bundle.loadedSkills.length > 0 || driveAgent.loadedAgents.length > 0 ? "specialist" : "voice_triage";
