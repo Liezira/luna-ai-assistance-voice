@@ -1,13 +1,33 @@
 import crypto from "node:crypto";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { getActiveEncryptedKey, getBudgetTotals, getSql, upsertEncryptedKey } from "./db/client.js";
+import {
+  getActiveEncryptedKey,
+  getBudgetTotals,
+  getRecentMessages,
+  getSql,
+  pingDatabase,
+  upsertEncryptedKey
+} from "./db/client.js";
 import { createSessionToken, isValidSessionToken, verifyOwnerPassword } from "./auth/session.js";
 import { encryptApiKey, verifyHmac } from "./security/crypto.js";
 import { LazySkillLoader } from "./skills/skill-loader.js";
-import { callGeminiWithGuards, validateGeminiApiKey } from "./llm/router.js";
+import {
+  callGeminiWithGuards,
+  getModelPlacementInfo,
+  validateGeminiApiKey,
+  type ResponseMode
+} from "./llm/router.js";
 import { dispatchCodiWorkflow } from "./codi/github-dispatch.js";
 import { getIndexHtml, getManifestJson } from "./static/frontend.js";
+import { sanitizeHistory, validateAttachments } from "./chat/attachments.js";
+import {
+  appendControlledLearning,
+  getDriveMemoryStatus,
+  loadDriveTeamAgent,
+  loadRelevantDriveMemory,
+  parseQuickLearnTrigger
+} from "./memory/drive-memory.js";
 
 const app = new Hono();
 const api = new Hono();
@@ -142,6 +162,7 @@ api.get("/settings/status", async (c) => {
       dailyCapIdr: Number(process.env.DAILY_BUDGET_CAP_IDR || 5000),
       monthlyCapIdr: Number(process.env.MONTHLY_BUDGET_CAP_IDR || 50000)
     },
+    models: getModelPlacementInfo(),
     apiKey: keyRow
       ? { configured: true, masked: `AIza••••${keyRow.key_last4}`, status: keyRow.status, updatedAt: keyRow.updated_at }
       : { configured: Boolean(process.env.GEMINI_API_KEY), masked: process.env.GEMINI_API_KEY ? "ENV_FALLBACK" : "Belum diatur", status: "env" }
@@ -163,6 +184,87 @@ api.post("/settings/api-key", async (c) => {
   } catch (err: any) {
     return c.json({ error: err?.message || "Gagal menyimpan API key terenkripsi." }, 500);
   }
+});
+
+// Google Drive Memory (Read Status + Controlled Append-Only Learning)
+api.get("/memory/status", async (c) => {
+  const status = await getDriveMemoryStatus();
+  return c.json(status);
+});
+
+api.post("/memory/learn", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const result = await appendControlledLearning({
+    category: body.category,
+    summary: body.summary
+  });
+  if (!result.ok) {
+    const status =
+      result.errorCode === "INVALID_INPUT" || result.errorCode === "SECRET_BLOCKED"
+        ? 400
+        : result.errorCode === "UNCONFIGURED"
+          ? 503
+          : 502;
+    return c.json({ error: result.error, errorCode: result.errorCode }, status);
+  }
+  return c.json({ ok: true, entry: result.entry, fileName: result.fileName });
+});
+
+// System Diagnostics (for Setup & Key Drawer Checklist)
+api.get("/diagnostics", async (c) => {
+  const hasDbUrl = Boolean((process.env.DATABASE_URL || "").trim());
+  const [dbOk, keyRow, budget, driveStatus] = await Promise.all([
+    hasDbUrl ? pingDatabase().catch(() => false) : Promise.resolve(false),
+    getActiveEncryptedKey().catch(() => null),
+    getBudgetTotals().catch(() => ({ dailySpentIdr: 0, monthlySpentIdr: 0 })),
+    getDriveMemoryStatus()
+  ]);
+
+  const githubReady = Boolean(
+    (process.env.GITHUB_TOKEN || "").trim() &&
+      (process.env.GITHUB_OWNER || "").trim() &&
+      (process.env.GITHUB_REPO || "").trim()
+  );
+
+  const apiKeyReady = Boolean(keyRow?.status === "healthy" || (!keyRow && (process.env.GEMINI_API_KEY || "").trim()));
+  const apiKeyStatus = keyRow
+    ? keyRow.status
+    : (process.env.GEMINI_API_KEY || "").trim()
+      ? "ready"
+      : "unconfigured";
+
+  return c.json({
+    neonDb: {
+      ready: hasDbUrl && dbOk,
+      status: !hasDbUrl ? "unconfigured" : dbOk ? "ready" : "error"
+    },
+    apiKey: {
+      ready: apiKeyReady,
+      status: apiKeyStatus,
+      masked: keyRow
+        ? `AIza••••${keyRow.key_last4}`
+        : (process.env.GEMINI_API_KEY || "").trim()
+          ? "ENV_FALLBACK"
+          : "Belum diatur"
+    },
+    driveMemory: {
+      ready: driveStatus.status === "ready",
+      status: driveStatus.status,
+      fileCount: driveStatus.files.length,
+      files: driveStatus.files.map((f) => f.name),
+      error: driveStatus.error
+    },
+    githubCodi: {
+      ready: githubReady,
+      status: githubReady ? "ready" : "unconfigured"
+    },
+    budget: {
+      ...budget,
+      dailyCapIdr: Number(process.env.DAILY_BUDGET_CAP_IDR || 5000),
+      monthlyCapIdr: Number(process.env.MONTHLY_BUDGET_CAP_IDR || 50000)
+    },
+    models: getModelPlacementInfo()
+  });
 });
 
 // Lazy Skill Loader Preview
@@ -216,13 +318,57 @@ api.post("/approvals/:id/decide", async (c) => {
   return c.json({ ok: true, status: decision });
 });
 
-// Main Luna Chat + Voice Dispatch
+// Main Luna Chat + Voice, File, & Drive Memory Dispatch
 api.post("/chat", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const text = String(body.text || "").trim();
-  if (!text) return c.json({ error: "Pesan kosong." }, 400);
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  const responseMode: ResponseMode = body.responseMode === "voice" ? "voice" : "text";
 
-  const wantsCoding = /\b(codi|coding|buat fitur|fix bug|github|pull request|pr)\b/i.test(text);
+  const attachmentCheck = validateAttachments(body.attachments);
+  if (!attachmentCheck.ok) {
+    return c.json({ error: attachmentCheck.error }, 400);
+  }
+  const attachments = attachmentCheck.attachments;
+  let history = sanitizeHistory(body.history);
+
+  if (!text && attachments.length === 0) {
+    return c.json({ error: "Ketik pesan atau lampirkan file dulu ya." }, 400);
+  }
+
+  // 0-Token Quick Learn Trigger ("ingat: ..." atau "catat: ...")
+  if (attachments.length === 0) {
+    const quickLearn = parseQuickLearnTrigger(text);
+    if (quickLearn) {
+      const saved = await appendControlledLearning(quickLearn);
+      if (saved.ok) {
+        return c.json({
+          reply: `Sip, sudah aku catat ke memori (${saved.fileName || "LEARNING_LOG.md"}): ${saved.entry}`,
+          meta: {
+            modelId: "zero-token-memory",
+            latencyMs: 0,
+            loadedSkills: [],
+            loadedMemoryFiles: [saved.fileName || "LEARNING_LOG.md"],
+            tokensSaved: 0,
+            responseMode
+          }
+        });
+      }
+      return c.json({
+        reply: saved.error || "Belum bisa menyimpan catatan ke Google Drive Memory.",
+        errorCode: saved.errorCode,
+        meta: {
+          modelId: "zero-token-memory",
+          latencyMs: 0,
+          loadedSkills: [],
+          loadedMemoryFiles: [],
+          tokensSaved: 0,
+          responseMode
+        }
+      });
+    }
+  }
+
+  const wantsCoding = attachments.length === 0 && /\b(codi|buat fitur|fix bug|github|pull request|pr)\b/i.test(text);
   if (wantsCoding) {
     const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 26) || "update";
     const featureBranch = `feat/${slug}`;
@@ -252,14 +398,48 @@ api.post("/chat", async (c) => {
     }
   }
 
-  const bundle = getSkillLoader().resolve(text);
-  const baseSystem = "Kamu adalah Luna, asisten pribadi yang hangat, ramah, natural, dan langsung ke inti dalam Bahasa Indonesia. Berbicaralah sebagai dirimu sendiri (Luna) tanpa menyebut nama agen atau worker internal.";
-  const systemPrompt = bundle.systemAppendix ? `${baseSystem}\n\n${bundle.systemAppendix}` : baseSystem;
+  const promptForContext = text || attachments.map((a) => a.name).join(" ");
+
+  // Parallel: Lazy Skill Loader + Google Drive Memory & Agent Reads + optional Neon Sliding Window fallback
+  const [bundle, driveMemory, driveAgent, dbHistory] = await Promise.all([
+    Promise.resolve(getSkillLoader().resolve(promptForContext)),
+    loadRelevantDriveMemory(text).catch(() => ({ configured: false, loadedFiles: [], content: "" })),
+    loadDriveTeamAgent(text).catch(() => ({ loadedAgents: [], agentPrompt: "" })),
+    history.length === 0 && process.env.DATABASE_URL ? getRecentMessages(6).catch(() => []) : Promise.resolve([])
+  ]);
+
+  if (history.length === 0 && dbHistory.length > 0) {
+    history = dbHistory;
+  }
+
+  const baseSystem =
+    responseMode === "voice"
+      ? "Kamu adalah Luna, asisten AI pribadi yang hangat, cerdas, dan natural dalam Bahasa Indonesia. Karena mode balasan suara aktif, jawab singkat dan padat dalam 2 sampai 3 kalimat saja tanpa daftar panjang atau format rumit agar nyaman didengar lewat suara."
+      : "Kamu adalah Luna, asisten AI pribadi yang hangat, cerdas, natural, dan langsung ke inti dalam Bahasa Indonesia. Gunakan format Markdown yang rapi (poin, bold, atau blok kode) saat membantu keterbacaan.";
+
+  const systemParts = [baseSystem];
+  if (driveAgent.agentPrompt) {
+    systemParts.push(`[TIM AGEN AKTIF DARI DRIVE]\n${driveAgent.agentPrompt}`);
+  } else if (bundle.systemAppendix) {
+    systemParts.push(bundle.systemAppendix);
+  }
+  if (driveMemory.content) {
+    systemParts.push(`[MEMORI DRIVE AKTIF]\n${driveMemory.content}`);
+  }
+  const systemPrompt = systemParts.join("\n\n");
+
+  const purpose =
+    attachments.length > 0 || bundle.loadedSkills.length > 0 ? "specialist" : "voice_triage";
+  const maxOutputTokens = responseMode === "voice" ? 320 : 2048;
 
   const llm = await callGeminiWithGuards({
-    purpose: bundle.loadedSkills.length > 0 ? "specialist" : "voice_triage",
+    purpose,
     systemPrompt,
-    userPrompt: text
+    userPrompt: text,
+    attachments,
+    history,
+    responseMode,
+    maxOutputTokens
   });
 
   if (!llm.ok) {
@@ -272,7 +452,10 @@ api.post("/chat", async (c) => {
       modelId: llm.modelId,
       latencyMs: llm.latencyMs,
       loadedSkills: bundle.loadedSkills,
-      tokensSaved: bundle.tokensSavedVsFullLoad
+      loadedMemoryFiles: driveMemory.loadedFiles,
+      tokensSaved: bundle.tokensSavedVsFullLoad,
+      responseMode,
+      maxOutputTokens: llm.maxOutputTokens
     }
   });
 });

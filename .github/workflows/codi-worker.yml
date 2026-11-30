@@ -1,0 +1,53 @@
+name: Codi Cloud Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "ID task dari Luna"
+        required: true
+        type: string
+      feature_branch:
+        description: "Branch fitur wajib prefix feat/ atau fix/"
+        required: true
+        type: string
+      objective:
+        description: "Instruksi coding dari founder"
+        required: true
+        type: string
+      skills:
+        description: "Daftar skill aktif"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  run-codi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Jalankan Codi Runner
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL_STRONG: ${{ vars.GEMINI_MODEL_STRONG || 'gemini-3.8-flash' }}
+          LUNA_CALLBACK_URL: ${{ secrets.LUNA_CALLBACK_URL }}
+          CODI_WEBHOOK_SECRET: ${{ secrets.CODI_WEBHOOK_SECRET }}
+          TASK_ID: ${{ inputs.task_id }}
+          FEATURE_BRANCH: ${{ inputs.feature_branch }}
+          OBJECTIVE: ${{ inputs.objective }}
+          SKILLS: ${{ inputs.skills }}
+        run: node scripts/codi-runner.mjs

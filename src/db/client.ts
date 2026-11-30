@@ -90,3 +90,30 @@ export async function getAppSetting(key: string): Promise<string | null> {
   return typeof val === "string" ? val : null;
 }
 
+export async function getRecentMessages(limit = 6): Promise<Array<{ role: "user" | "model"; text: string }>> {
+  const safeLimit = Math.max(1, Math.min(6, Math.floor(limit)));
+  const sql = getSql();
+  const rows = await sql`
+    SELECT role, content
+    FROM messages
+    WHERE role IN ('user', 'assistant')
+    ORDER BY created_at DESC
+    LIMIT ${safeLimit}
+  `;
+  return rows
+    .reverse()
+    .map((r: any) => ({
+      role: (r.role === "assistant" ? "model" : "user") as "user" | "model",
+      text: typeof r.content === "string" ? r.content : ""
+    }))
+    .filter((r) => r.text.trim().length > 0);
+}
+
+export async function pingDatabase(): Promise<boolean> {
+  const sql = getSql();
+  await sql`SELECT 1 AS ok`;
+  return true;
+}
+
+
+
