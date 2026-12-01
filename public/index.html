@@ -2750,6 +2750,9 @@
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        statusEl.textContent = decision === "approved"
+          ? "Disetujui (status: approved). Merge PR dilakukan manual di GitHub."
+          : "Ditolak (status: cancelled).";
         refreshJobsAndApprovals();
       } else {
         statusEl.textContent = data.error || "Gagal memproses approval.";
@@ -2807,7 +2810,7 @@
           const approveBtn = document.createElement("button");
           approveBtn.type = "button";
           approveBtn.className = "btn btn-primary btn-sm";
-          approveBtn.textContent = "Approve";
+          approveBtn.textContent = "Setujui (Merge Manual)";
           approveBtn.onclick = () => decideApproval(apr.id, "approved", apr.payload_digest, statusMsg);
 
           const rejectBtn = document.createElement("button");

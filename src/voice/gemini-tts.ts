@@ -1,5 +1,7 @@
-import { getAppSetting, setAppSetting } from "../db/client.js";
-import { resolveActiveGeminiKey } from "../llm/router.js";
+import crypto from "node:crypto";
+import { getAppSetting, recordLlmUsage, setAppSetting } from "../db/client.js";
+import { getModelConfig } from "../llm/model-config.js";
+import { geminiHeaders, resolveActiveGeminiKey } from "../llm/router.js";
 
 export interface VoicePreset {
   id: string;
@@ -74,7 +76,7 @@ export async function getVoiceConfigState() {
     getAppSetting("luna_custom_voice_label").catch(() => null)
   ]);
   return {
-    ttsModel: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts",
+    ttsModel: getModelConfig().ttsModel,
     presets: LUNA_VOICE_PRESETS.map(({ id, label, description }) => ({ id, label, description })),
     customVoice: customId
       ? { configured: true, voiceId: customId, label: customLabel || "Custom Voice Luna" }
@@ -85,7 +87,26 @@ export async function getVoiceConfigState() {
 export async function synthesizeLunaSpeech(params: {
   text: string;
   presetId?: string;
+  traceId?: string;
 }): Promise<{ ok: true; audioBase64: string; mimeType: string; voiceUsed: string } | { ok: false; fallbackBrowser: true; error: string }> {
+  const start = Date.now();
+  const requestId = params.traceId?.trim() || `tts_${crypto.randomUUID().slice(0, 8)}`;
+  const { ttsModel, apiBaseUrl } = getModelConfig();
+  const logTtsUsage = async (status: string, inputTokens = 0, outputTokens = 0) => {
+    const estimatedCostIdr = Number((((inputTokens + outputTokens) / 1000) * 12).toFixed(2));
+    await recordLlmUsage({
+      id: `use_${crypto.randomUUID().slice(0, 8)}`,
+      requestId,
+      modelId: ttsModel,
+      purpose: "tts",
+      status,
+      inputTokens,
+      outputTokens,
+      estimatedCostIdr,
+      latencyMs: Date.now() - start
+    }).catch(() => {});
+  };
+
   const spokenText = stripTextForSpeech(params.text);
   if (!spokenText) {
     return { ok: false, fallbackBrowser: true, error: "Teks kosong untuk dibacakan." };
@@ -95,10 +116,9 @@ export async function synthesizeLunaSpeech(params: {
   try {
     apiKey = await resolveActiveGeminiKey();
   } catch (err: any) {
+    await logTtsUsage("error_key_unavailable");
     return { ok: false, fallbackBrowser: true, error: err?.message || "API key belum tersedia." };
   }
-
-  const ttsModel = process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts";
   let voiceName = "Kore";
   let stylePrompt = LUNA_VOICE_PRESETS[0].stylePrompt;
 
@@ -114,11 +134,11 @@ export async function synthesizeLunaSpeech(params: {
     stylePrompt = found.stylePrompt;
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${apiBaseUrl}/models/${encodeURIComponent(ttsModel)}:generateContent`;
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: geminiHeaders(apiKey),
       body: JSON.stringify({
         contents: [
           {
@@ -139,6 +159,7 @@ export async function synthesizeLunaSpeech(params: {
     });
 
     if (!res.ok) {
+      await logTtsUsage(`error_${res.status}`);
       return {
         ok: false,
         fallbackBrowser: true,
@@ -147,11 +168,15 @@ export async function synthesizeLunaSpeech(params: {
     }
 
     const data = (await res.json()) as any;
+    const inputTokens = Number(data?.usageMetadata?.promptTokenCount || 0);
+    const outputTokens = Number(data?.usageMetadata?.candidatesTokenCount || 0);
     const inline = data?.candidates?.[0]?.content?.parts?.find((p: any) => p?.inlineData?.data)?.inlineData;
     if (!inline?.data) {
+      await logTtsUsage("error_empty", inputTokens, outputTokens);
       return { ok: false, fallbackBrowser: true, error: "Respon audio kosong dari Gemini TTS." };
     }
 
+    await logTtsUsage("success", inputTokens, outputTokens);
     const rawMime = String(inline.mimeType || "audio/L16;rate=24000");
     if (rawMime.toLowerCase().includes("l16") || rawMime.toLowerCase().includes("pcm")) {
       const rateMatch = rawMime.match(/rate=(\d+)/i);
@@ -162,6 +187,7 @@ export async function synthesizeLunaSpeech(params: {
 
     return { ok: true, audioBase64: inline.data, mimeType: rawMime, voiceUsed: voiceName };
   } catch (err: any) {
+    await logTtsUsage(err?.name === "TimeoutError" ? "error_timeout" : "error_network");
     return { ok: false, fallbackBrowser: true, error: err?.message || "Gagal menghubungi Gemini TTS." };
   }
 }
@@ -201,7 +227,7 @@ export async function setupCustomLunaVoice(params: {
     return { ok: false, error: err?.message || "API key belum tersedia." };
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/voices?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `${getModelConfig().apiBaseUrl}/voices`;
   let payload: Record<string, unknown>;
 
   if (params.mode === "design") {
@@ -240,7 +266,7 @@ export async function setupCustomLunaVoice(params: {
   try {
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: geminiHeaders(apiKey),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(30_000)
     });

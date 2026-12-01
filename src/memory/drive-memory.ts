@@ -141,7 +141,26 @@ export function selectRelevantMemoryFile(query: string): (typeof SECONDARY_MEMOR
   return bestScore > 0 ? best : "ACTIVE_PROJECTS.md";
 }
 
-export function truncateMemoryContent(chunks: Array<{ name: string; content: string }>, maxChars = MAX_MEMORY_CHARS): string {
+/** Keeps the NEWEST lines of an append-only log (the head is the oldest history). */
+export function takeTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  let used = 2; // room for the "…\n" marker
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const cost = lines[i].length + 1;
+    if (used + cost > maxChars) break;
+    kept.unshift(lines[i]);
+    used += cost;
+  }
+  if (kept.length === 0) return `…${text.slice(-Math.max(0, maxChars - 1))}`;
+  return `…\n${kept.join("\n")}`;
+}
+
+export function truncateMemoryContent(
+  chunks: Array<{ name: string; content: string; keep?: "head" | "tail" }>,
+  maxChars = MAX_MEMORY_CHARS
+): string {
   let out = "";
   for (const chunk of chunks) {
     const clean = chunk.content.trim();
@@ -153,6 +172,9 @@ export function truncateMemoryContent(chunks: Array<{ name: string; content: str
     const available = remaining - separator.length - header.length;
     if (clean.length <= available) {
       out += `${separator}${header}${clean}`;
+    } else if (chunk.keep === "tail") {
+      out += `${separator}${header}${takeTail(clean, available)}`;
+      break;
     } else {
       out += `${separator}${header}${clean.slice(0, Math.max(0, available - 3)).trimEnd()}...`;
       break;
@@ -332,7 +354,9 @@ export async function loadRelevantDriveMemory(
     const contents = await Promise.all(
       selected.map(async (f) => ({
         name: f.name,
-        content: await readDriveFileText(f, fetchImpl).catch(() => "")
+        content: await readDriveFileText(f, fetchImpl).catch(() => ""),
+        // LEARNING_LOG is append-only: the newest entries are at the END, so keep the tail when over budget.
+        keep: /^LEARNING_LOG/i.test(f.name) ? ("tail" as const) : ("head" as const)
       }))
     );
 

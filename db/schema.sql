@@ -1,4 +1,4 @@
--- Luna + Codi Solo Studio: 6 Tabel Inti (PostgreSQL / Neon)
+-- Luna + Codi Solo Studio: 8 Tabel Inti (PostgreSQL / Neon)
 
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   agent TEXT NOT NULL CHECK (agent IN ('codi')),
   status TEXT NOT NULL CHECK (
-    status IN ('queued', 'running', 'awaiting_approval', 'succeeded', 'failed', 'cancelled')
+    status IN ('queued', 'running', 'awaiting_approval', 'approved', 'succeeded', 'failed', 'cancelled')
   ),
   objective TEXT NOT NULL,
   feature_branch TEXT NOT NULL,

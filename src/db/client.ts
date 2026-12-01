@@ -1,10 +1,20 @@
 import { neon } from "@neondatabase/serverless";
 import type { EncryptedSecret } from "../security/crypto.js";
 
-export function getSql() {
+export type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<any[]>;
+
+let sqlOverride: SqlTag | null = null;
+
+/** Test seam: inject an in-process Postgres (PGlite) so SQL logic can be tested without Neon. */
+export function __setSqlForTests(fn: SqlTag | null) {
+  sqlOverride = fn;
+}
+
+export function getSql(): SqlTag {
+  if (sqlOverride) return sqlOverride;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL (Neon PostgreSQL) belum dikonfigurasi.");
-  return neon(url);
+  return neon(url) as unknown as SqlTag;
 }
 
 export async function getActiveEncryptedKey() {
@@ -54,7 +64,7 @@ export async function getBudgetTotals() {
       COALESCE(SUM(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN input_tokens + output_tokens ELSE 0 END), 0) AS monthly_tokens,
       COALESCE(COUNT(CASE WHEN created_at >= DATE_TRUNC('month', NOW()) THEN 1 END), 0) AS monthly_requests
     FROM llm_usage
-    WHERE status = 'success'
+    WHERE status IN ('success', 'empty')
   `;
   return {
     dailySpentIdr: Number(rows[0]?.daily_idr || 0),
@@ -96,14 +106,21 @@ export async function getAppSetting(key: string): Promise<string | null> {
   return typeof val === "string" ? val : null;
 }
 
-export async function getRecentMessages(limit = 6): Promise<Array<{ role: "user" | "model"; text: string }>> {
+/**
+ * Sliding-window history for ONE conversation. (Previously this read the 6 newest messages across
+ * ALL conversations, which leaked the previous chat into every new chat.)
+ */
+export async function getRecentMessages(
+  limit: number,
+  conversationId: string
+): Promise<Array<{ role: "user" | "model"; text: string }>> {
   const safeLimit = Math.max(1, Math.min(6, Math.floor(limit)));
   const sql = getSql();
   const rows = await sql`
     SELECT role, content
     FROM messages
-    WHERE role IN ('user', 'assistant')
-    ORDER BY created_at DESC
+    WHERE conversation_id = ${conversationId} AND role IN ('user', 'assistant')
+    ORDER BY created_at DESC, id DESC
     LIMIT ${safeLimit}
   `;
   return rows
@@ -112,7 +129,7 @@ export async function getRecentMessages(limit = 6): Promise<Array<{ role: "user"
       role: (r.role === "assistant" ? "model" : "user") as "user" | "model",
       text: typeof r.content === "string" ? r.content : ""
     }))
-    .filter((r) => r.text.trim().length > 0);
+    .filter((r: { role: "user" | "model"; text: string }) => r.text.trim().length > 0);
 }
 
 export async function pingDatabase(): Promise<boolean> {
@@ -174,12 +191,16 @@ export async function saveChatMessage(params: {
 
 export async function getConversationMessages(conversationId: string) {
   const sql = getSql();
+  // Newest 120 messages, returned oldest-first (previously: the OLDEST 120, hiding recent turns).
   return await sql`
-    SELECT id, role, input_mode, content, linked_task_id, created_at
-    FROM messages
-    WHERE conversation_id = ${conversationId}
-    ORDER BY created_at ASC
-    LIMIT 120
+    SELECT * FROM (
+      SELECT id, role, input_mode, content, linked_task_id, created_at
+      FROM messages
+      WHERE conversation_id = ${conversationId}
+      ORDER BY created_at DESC, id DESC
+      LIMIT 120
+    ) recent
+    ORDER BY created_at ASC, id ASC
   `;
 }
 
@@ -222,4 +243,75 @@ export async function listRecentAgentExecutions(limit = 20) {
     ORDER BY created_at DESC
     LIMIT ${limit}
   `;
+}
+
+export type ApprovalDecisionResult =
+  | { ok: true; taskId: string }
+  | { ok: false; code: "NOT_FOUND" | "ALREADY_DECIDED" | "DIGEST_MISMATCH" };
+
+/** Race-safe: the UPDATE only succeeds while the row is still 'pending', so double-submit cannot decide twice. */
+export async function decideApproval(
+  id: string,
+  decision: "approved" | "rejected",
+  expectedPayloadDigest: unknown
+): Promise<ApprovalDecisionResult> {
+  const sql = getSql();
+  const rows = await sql`SELECT id, status, payload_digest FROM approvals WHERE id = ${id} LIMIT 1`;
+  const apr = rows[0];
+  if (!apr) return { ok: false, code: "NOT_FOUND" };
+  if (apr.status !== "pending") return { ok: false, code: "ALREADY_DECIDED" };
+  if (apr.payload_digest !== expectedPayloadDigest) return { ok: false, code: "DIGEST_MISMATCH" };
+
+  const updated = await sql`
+    UPDATE approvals
+    SET status = ${decision}, decided_at = NOW()
+    WHERE id = ${id} AND status = 'pending'
+    RETURNING task_id
+  `;
+  if (updated.length === 0) return { ok: false, code: "ALREADY_DECIDED" };
+  const taskId = String(updated[0].task_id);
+  // D1 = B: Approve records manual owner review ('approved'); PR merge is performed manually on GitHub.
+  await sql`
+    UPDATE tasks
+    SET status = ${decision === "approved" ? "approved" : "cancelled"}, updated_at = NOW()
+    WHERE id = ${taskId}
+  `;
+  return { ok: true, taskId };
+}
+
+export type CodiCallbackResult = { result: "applied" | "duplicate" | "not_found"; status?: string };
+
+/**
+ * Idempotent webhook application: a task only moves out of queued/running once, so a replayed
+ * (validly signed) callback cannot create duplicate approvals or overwrite a later state.
+ */
+export async function applyCodiCallback(p: {
+  taskId: string;
+  status: "awaiting_approval" | "failed";
+  prUrl: string | null;
+  summary: string | null;
+  errorMessage: string | null;
+  approval?: { id: string; title: string; preview: string; digest: string };
+}): Promise<CodiCallbackResult> {
+  const sql = getSql();
+  const updated = await sql`
+    UPDATE tasks
+    SET status = ${p.status}, pr_url = ${p.prUrl}, summary = ${p.summary},
+        error_message = ${p.errorMessage}, updated_at = NOW()
+    WHERE id = ${p.taskId} AND status IN ('queued', 'running')
+    RETURNING id
+  `;
+  if (updated.length === 0) {
+    const existing = await sql`SELECT status FROM tasks WHERE id = ${p.taskId} LIMIT 1`;
+    if (!existing[0]) return { result: "not_found" };
+    return { result: "duplicate", status: String(existing[0].status) };
+  }
+  if (p.status === "awaiting_approval" && p.approval) {
+    await sql`
+      INSERT INTO approvals (id, task_id, action_type, title, preview_summary, target_url, payload_digest, status)
+      VALUES (${p.approval.id}, ${p.taskId}, 'github_pr_merge', ${p.approval.title}, ${p.approval.preview},
+              ${p.prUrl}, ${p.approval.digest}, 'pending')
+    `;
+  }
+  return { result: "applied", status: p.status };
 }

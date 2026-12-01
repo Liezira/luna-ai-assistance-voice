@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import {
+  applyCodiCallback,
+  decideApproval,
   deleteConversation,
   ensureConversation,
   getActiveEncryptedKey,
@@ -16,16 +18,19 @@ import {
 } from "./db/client.js";
 import { createSessionToken, isValidSessionToken, verifyOwnerPassword } from "./auth/session.js";
 import { encryptApiKey, verifyHmac } from "./security/crypto.js";
+import { checkLoginAllowed, recordLoginFailure, resetLoginFailures } from "./security/rate-limit.js";
 import { LazySkillLoader } from "./skills/skill-loader.js";
 import {
   callGeminiWithGuards,
   getModelPlacementInfo,
+  resolveActiveGeminiKey,
   validateGeminiApiKey,
   type ResponseMode
 } from "./llm/router.js";
+import { runLiveDiagnosticsProbes } from "./diagnostics/probes.js";
 import { dispatchCodiWorkflow } from "./codi/github-dispatch.js";
 import { AGENT_REGISTRY, isExplicitCodiActionCommand, isMultiAgentWorkflowRequest, isReadOnlyAuditRequest } from "./agents/registry.js";
-import { buildReadOnlyAuditSnapshot, runMultiAgentOrchestration } from "./agents/orchestrator.js";
+import { buildReadOnlyAuditSnapshot, runContractOrchestration } from "./agents/orchestrator.js";
 import { getVoiceConfigState, setupCustomLunaVoice, synthesizeLunaSpeech } from "./voice/gemini-tts.js";
 import { getIndexHtml, getManifestJson } from "./static/frontend.js";
 import { sanitizeHistory, validateAttachments } from "./chat/attachments.js";
@@ -40,6 +45,18 @@ import {
 const app = new Hono();
 const api = new Hono();
 
+// Baseline security headers (C1). CSP is intentionally deferred because public/index.html
+// is a single-file PWA using inline <script> and <style> blocks; strict CSP requires asset split or nonce.
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("X-Frame-Options", "DENY");
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL === "1") {
+    c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+});
+
 let cachedSkillLoader: LazySkillLoader | null = null;
 function getSkillLoader(): LazySkillLoader {
   if (!cachedSkillLoader) {
@@ -48,9 +65,41 @@ function getSkillLoader(): LazySkillLoader {
   return cachedSkillLoader;
 }
 
-// Public health check
+// Auth gate. MUST be registered before every route: Hono executes handlers in registration order,
+// so any route declared above this middleware is publicly reachable. Public paths are an exact allowlist
+// (the old substring/endsWith checks let "/conversations/auth/messages" and "/conversations/health" skip auth).
+const PUBLIC_API_PATHS = new Set(["/health", "/auth/login", "/auth/logout", "/auth/me", "/webhooks/codi"]);
 
-// Agent Registry & Read-Only Technical Audit Evidence Endpoints
+function clientKey(c: { req: { header: (n: string) => string | undefined } }): string {
+  const fwd = c.req.header("x-vercel-forwarded-for") || c.req.header("x-forwarded-for") || "";
+  return fwd.split(",")[0].trim() || "unknown";
+}
+
+api.use("*", async (c, next) => {
+  const p = c.req.path.replace(/^\/api\/v1/, "") || "/";
+  if (PUBLIC_API_PATHS.has(p)) {
+    return next();
+  }
+  if (!isValidSessionToken(getCookie(c, "luna_session"))) {
+    return c.json({ error: "Silakan login dulu." }, 401);
+  }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method)) {
+    const origin = c.req.header("origin");
+    const host = c.req.header("x-forwarded-host") || c.req.header("host");
+    if (origin && host) {
+      try {
+        if (new URL(origin).host !== host) {
+          return c.json({ error: "Permintaan lintas domain tidak diizinkan." }, 403);
+        }
+      } catch {
+        return c.json({ error: "Origin tidak valid." }, 403);
+      }
+    }
+  }
+  return next();
+});
+
+// Agent Registry & Read-Only Technical Audit Evidence Endpoints (now behind the auth gate above)
 api.get("/agents/status", async (c) => {
   const snapshot = await buildReadOnlyAuditSnapshot();
   return c.json(snapshot);
@@ -65,6 +114,12 @@ api.post("/auth/login", async (c) => {
   if (!rawInput.trim()) {
     return c.json({ error: "Masukkan password dulu ya." }, 400);
   }
+  const limiterKey = clientKey(c);
+  const gate = checkLoginAllowed(limiterKey);
+  if (!gate.allowed) {
+    c.header("Retry-After", String(gate.retryAfterSec));
+    return c.json({ error: `Terlalu banyak percobaan login. Coba lagi dalam ${gate.retryAfterSec} detik.` }, 429);
+  }
   const check = await verifyOwnerPassword(rawInput);
   if (!check.configured) {
     return c.json(
@@ -76,8 +131,10 @@ api.post("/auth/login", async (c) => {
     );
   }
   if (!check.ok) {
+    recordLoginFailure(limiterKey);
     return c.json({ error: "Password belum cocok, coba periksa lagi ya." }, 401);
   }
+  resetLoginFailures(limiterKey);
   let token: string;
   try {
     token = createSessionToken();
@@ -118,51 +175,30 @@ api.post("/webhooks/codi", async (c) => {
   } catch {
     return c.json({ error: "Payload webhook bukan JSON valid." }, 400);
   }
-  const sql = getSql();
+  const taskId = typeof data.taskId === "string" ? data.taskId : "";
+  if (!taskId) return c.json({ error: "taskId wajib diisi." }, 400);
   const taskStatus = data.status === "awaiting_approval" ? "awaiting_approval" : "failed";
 
-  await sql`
-    UPDATE tasks
-    SET status = ${taskStatus}, pr_url = ${data.prUrl || null}, summary = ${data.summary || null},
-        error_message = ${data.errorMessage || null}, updated_at = NOW()
-    WHERE id = ${data.taskId}
-  `;
-
-  if (taskStatus === "awaiting_approval") {
-    const preview = `${data.summary || "Draft PR siap ditinjau."}\nPR: ${data.prUrl || "-"}`;
-    const digest = crypto.createHash("sha256").update(preview).digest("hex");
-    await sql`
-      INSERT INTO approvals (id, task_id, action_type, title, preview_summary, target_url, payload_digest, status)
-      VALUES (${`apr_${crypto.randomUUID().slice(0, 8)}`}, ${data.taskId}, 'github_pr_merge',
-              ${`Review PR Codi: ${data.featureBranch || data.taskId}`}, ${preview}, ${data.prUrl || null}, ${digest}, 'pending')
-    `;
-  }
-  return c.json({ ok: true });
-});
-
-// Middleware proteksi untuk semua endpoint owner
-api.use("*", async (c, next) => {
-  const p = c.req.path;
-  if (p.endsWith("/health") || p.includes("/auth/") || p.endsWith("/webhooks/codi")) {
-    return next();
-  }
-  if (!isValidSessionToken(getCookie(c, "luna_session"))) {
-    return c.json({ error: "Silakan login dulu." }, 401);
-  }
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(c.req.method)) {
-    const origin = c.req.header("origin");
-    const host = c.req.header("x-forwarded-host") || c.req.header("host");
-    if (origin && host) {
-      try {
-        if (new URL(origin).host !== host) {
-          return c.json({ error: "Permintaan lintas domain tidak diizinkan." }, 403);
-        }
-      } catch {
-        return c.json({ error: "Origin tidak valid." }, 403);
-      }
-    }
-  }
-  return next();
+  const preview = `${data.summary || "Draft PR siap ditinjau."}\nPR: ${data.prUrl || "-"}`;
+  const outcome = await applyCodiCallback({
+    taskId,
+    status: taskStatus,
+    prUrl: typeof data.prUrl === "string" ? data.prUrl : null,
+    summary: typeof data.summary === "string" ? data.summary : null,
+    errorMessage: typeof data.errorMessage === "string" ? data.errorMessage : null,
+    approval:
+      taskStatus === "awaiting_approval"
+        ? {
+            id: `apr_${crypto.randomUUID().slice(0, 8)}`,
+            title: `Review PR Codi: ${data.featureBranch || taskId}`,
+            preview,
+            digest: crypto.createHash("sha256").update(preview).digest("hex")
+          }
+        : undefined
+  });
+  if (outcome.result === "not_found") return c.json({ error: "Task tidak ditemukan." }, 404);
+  // A replayed (validly signed) callback is acknowledged but changes nothing.
+  return c.json({ ok: true, duplicate: outcome.result === "duplicate" });
 });
 
 // Encrypted API Key Management (ganti API key langsung dari HP)
@@ -225,60 +261,72 @@ api.post("/memory/learn", async (c) => {
   return c.json({ ok: true, entry: result.entry, fileName: result.fileName });
 });
 
-// System Diagnostics (for Setup & Key Drawer Checklist)
+// System Diagnostics (C2: cached live probes for Gemini FAST/STRONG, GitHub workflow, and Drive read)
 api.get("/diagnostics", async (c) => {
   const hasDbUrl = Boolean((process.env.DATABASE_URL || "").trim());
-  const [dbOk, keyRow, budget, driveStatus] = await Promise.all([
+  const models = getModelPlacementInfo();
+  const [dbOk, keyRow, budget, activeKey] = await Promise.all([
     hasDbUrl ? pingDatabase().catch(() => false) : Promise.resolve(false),
     getActiveEncryptedKey().catch(() => null),
     getBudgetTotals().catch(() => ({ dailySpentIdr: 0, monthlySpentIdr: 0 })),
-    getDriveMemoryStatus()
+    resolveActiveGeminiKey().catch(() => null)
   ]);
 
-  const githubReady = Boolean(
-    (process.env.GITHUB_TOKEN || "").trim() &&
-      (process.env.GITHUB_OWNER || "").trim() &&
-      (process.env.GITHUB_REPO || "").trim()
-  );
-
-  const apiKeyReady = Boolean(keyRow?.status === "healthy" || (!keyRow && (process.env.GEMINI_API_KEY || "").trim()));
-  const apiKeyStatus = keyRow
-    ? keyRow.status
-    : (process.env.GEMINI_API_KEY || "").trim()
-      ? "ready"
-      : "unconfigured";
+  const probes = await runLiveDiagnosticsProbes({
+    geminiApiKey: activeKey,
+    fastModel: models.fastModel,
+    strongModel: models.strongModel,
+    githubToken: process.env.GITHUB_TOKEN || "",
+    githubOwner: process.env.GITHUB_OWNER || "",
+    githubRepo: process.env.GITHUB_REPO || ""
+  });
 
   return c.json({
     neonDb: {
       ready: hasDbUrl && dbOk,
-      status: !hasDbUrl ? "unconfigured" : dbOk ? "ready" : "error"
+      status: !hasDbUrl ? "unconfigured" : dbOk ? "ready" : "error",
+      verifiedBy: "live SELECT 1"
     },
     apiKey: {
-      ready: apiKeyReady,
-      status: apiKeyStatus,
+      ready: probes.gemini.ready,
+      status: probes.gemini.status,
       masked: keyRow
         ? `AIza••••${keyRow.key_last4}`
         : (process.env.GEMINI_API_KEY || "").trim()
           ? "ENV_FALLBACK"
-          : "Belum diatur"
+          : "Belum diatur",
+      fast: probes.gemini.fast,
+      strong: probes.gemini.strong,
+      verifiedBy: probes.gemini.verifiedBy
     },
     driveMemory: {
-      ready: driveStatus.status === "ready",
-      status: driveStatus.status,
-      fileCount: driveStatus.files.length,
-      files: driveStatus.files.map((f) => f.name),
-      error: driveStatus.error
+      ready: probes.drive.ready,
+      status: probes.drive.status,
+      fileCount: probes.drive.fileCount,
+      files: probes.drive.files,
+      folders: probes.drive.folders,
+      sampledFile: probes.drive.sampledFile,
+      error: probes.drive.error,
+      verifiedBy: probes.drive.verifiedBy
     },
     githubCodi: {
-      ready: githubReady,
-      status: githubReady ? "ready" : "unconfigured"
+      ready: probes.github.ready,
+      status: probes.github.status,
+      workflowFile: probes.github.workflowFile,
+      httpStatus: probes.github.httpStatus,
+      error: probes.github.error,
+      verifiedBy: probes.github.verifiedBy
+    },
+    probeMeta: {
+      cached: probes.cached,
+      probedAt: probes.probedAt
     },
     budget: {
       ...budget,
       dailyCapIdr: Number(process.env.DAILY_BUDGET_CAP_IDR || 5000),
       monthlyCapIdr: Number(process.env.MONTHLY_BUDGET_CAP_IDR || 50000)
     },
-    models: getModelPlacementInfo()
+    models
   });
 });
 
@@ -320,16 +368,12 @@ api.post("/approvals/:id/decide", async (c) => {
   const { id } = c.req.param();
   const body = await c.req.json().catch(() => ({}));
   const decision = body.decision === "approved" ? "approved" : "rejected";
-  const sql = getSql();
-  const rows = await sql`SELECT * FROM approvals WHERE id = ${id} LIMIT 1`;
-  const apr = rows[0];
-  if (!apr) return c.json({ error: "Approval tidak ditemukan." }, 404);
-  if (apr.status !== "pending") return c.json({ error: "Approval sudah diputuskan." }, 400);
-  if (apr.payload_digest !== body.expectedPayloadDigest) {
+  const result = await decideApproval(id, decision, body.expectedPayloadDigest);
+  if (!result.ok) {
+    if (result.code === "NOT_FOUND") return c.json({ error: "Approval tidak ditemukan." }, 404);
+    if (result.code === "ALREADY_DECIDED") return c.json({ error: "Approval sudah diputuskan." }, 409);
     return c.json({ error: "Digest tidak cocok." }, 400);
   }
-  await sql`UPDATE approvals SET status = ${decision}, decided_at = NOW() WHERE id = ${id}`;
-  await sql`UPDATE tasks SET status = ${decision === "approved" ? "succeeded" : "cancelled"}, updated_at = NOW() WHERE id = ${apr.task_id}`;
   return c.json({ ok: true, status: decision });
 });
 
@@ -344,6 +388,10 @@ api.get("/voice/settings", async (c) => {
 api.post("/voice/speak", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const text = String(body.text || "").trim();
+  const maxTtsChars = Math.max(100, Number(process.env.TTS_MAX_TEXT_CHARS ?? 4000));
+  if (text.length > maxTtsChars) {
+    return c.json({ error: `Teks TTS melebihi batas ${maxTtsChars} karakter.`, errorCode: "PAYLOAD_TOO_LARGE", maxChars: maxTtsChars }, 413);
+  }
   const presetId = typeof body.presetId === "string" ? body.presetId : "luna_warm";
   const result = await synthesizeLunaSpeech({ text, presetId });
   return c.json(result, 200);
@@ -351,6 +399,17 @@ api.post("/voice/speak", async (c) => {
 
 api.post("/voice/custom", async (c) => {
   const body = await c.req.json().catch(() => ({}));
+  const maxPromptChars = Math.max(50, Number(process.env.VOICE_CUSTOM_MAX_PROMPT_CHARS ?? 2000));
+  const maxBase64Chars = Math.max(1024, Number(process.env.VOICE_CUSTOM_MAX_BASE64_CHARS ?? 6_000_000));
+  if (typeof body.designPrompt === "string" && body.designPrompt.length > maxPromptChars) {
+    return c.json({ error: `Deskripsi custom voice melebihi batas ${maxPromptChars} karakter.`, errorCode: "PAYLOAD_TOO_LARGE", maxChars: maxPromptChars }, 413);
+  }
+  if (
+    (typeof body.sampleAudioBase64 === "string" && body.sampleAudioBase64.length > maxBase64Chars) ||
+    (typeof body.consentAudioBase64 === "string" && body.consentAudioBase64.length > maxBase64Chars)
+  ) {
+    return c.json({ error: `Ukuran audio custom voice melebihi batas.`, errorCode: "PAYLOAD_TOO_LARGE", maxChars: maxBase64Chars }, 413);
+  }
   const mode = body.mode === "design" || body.mode === "upload" ? body.mode : "voice_id";
   const result = await setupCustomLunaVoice({
     mode,
@@ -391,13 +450,36 @@ api.delete("/conversations/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+function logChatTrace(entry: {
+  traceId: string;
+  conversationId: string;
+  route: string;
+  status: string;
+  latencyMs: number;
+}) {
+  // Structured log without message content or secrets (C4)
+  console.log(JSON.stringify({ event: "luna_chat", ...entry }));
+}
+
 api.post("/chat", async (c) => {
+  const traceId = `trace_${crypto.randomUUID().slice(0, 10)}`;
+  const chatStart = Date.now();
   const body = await c.req.json().catch(() => ({}));
   const text = typeof body.text === "string" ? body.text.trim() : "";
   const responseMode: ResponseMode = body.responseMode === "voice" ? "voice" : "text";
-  const conversationId = typeof body.conversationId === "string" && body.conversationId.trim() ? body.conversationId.trim() : `conv_${crypto.randomUUID().slice(0, 10)}`;
+  const providedConversationId = typeof body.conversationId === "string" && body.conversationId.trim() ? body.conversationId.trim() : "";
+  const conversationId = providedConversationId || `conv_${crypto.randomUUID().slice(0, 10)}`;
   const precisionMode = Boolean(body.precisionMode);
   let webSearch = Boolean(body.webSearch);
+
+  const maxChatChars = Math.max(200, Number(process.env.CHAT_MAX_TEXT_CHARS ?? 60_000));
+  if (text.length > maxChatChars) {
+    logChatTrace({ traceId, conversationId, route: "chat", status: "payload_too_large", latencyMs: Date.now() - chatStart });
+    return c.json(
+      { traceId, error: `Pesan melebihi batas ${maxChatChars} karakter.`, errorCode: "PAYLOAD_TOO_LARGE", maxChars: maxChatChars },
+      413
+    );
+  }
 
   const attachmentCheck = validateAttachments(body.attachments);
   if (!attachmentCheck.ok) {
@@ -416,7 +498,9 @@ api.post("/chat", async (c) => {
     if (quickLearn) {
       const saved = await appendControlledLearning(quickLearn);
       if (saved.ok) {
+        logChatTrace({ traceId, conversationId, route: "quick_learn", status: "ok", latencyMs: Date.now() - chatStart });
         return c.json({
+          traceId,
           reply: `Sip, sudah aku catat ke memori (${saved.fileName || "LEARNING_LOG.md"}): ${saved.entry}`,
           meta: {
             modelId: "zero-token-memory",
@@ -428,7 +512,9 @@ api.post("/chat", async (c) => {
           }
         });
       }
+      logChatTrace({ traceId, conversationId, route: "quick_learn", status: saved.errorCode || "error", latencyMs: Date.now() - chatStart });
       return c.json({
+        traceId,
         reply: saved.error || "Belum bisa menyimpan catatan ke Google Drive Memory.",
         errorCode: saved.errorCode,
         meta: {
@@ -463,7 +549,9 @@ api.post("/chat", async (c) => {
         INSERT INTO tasks (id, agent, status, objective, feature_branch, repo_full_name, loaded_skills)
         VALUES (${taskId}, 'codi', 'queued', ${text}, ${featureBranch}, ${dispatch.repoFullName}, ${bundle.loadedSkills.join(",")})
       `;
+      logChatTrace({ traceId, conversationId, route: "codi", status: "queued", latencyMs: Date.now() - chatStart });
       return c.json({
+        traceId,
         reply: `Sip, lagi aku bantu kerjakan di latar belakang ya. Begitu perubahan di branch ${featureBranch} selesai disiapkan, nanti aku kabari lagi.`,
         taskId,
         featureBranch
@@ -481,21 +569,26 @@ api.post("/chat", async (c) => {
       "Follow EVERY rule in the user's audit prompt strictly. Use ONLY the verified runtime snapshot below as factual evidence; " +
       "never invent files, logs, or traces not present in the snapshot. Mark anything absent as UNVERIFIED or NOT IMPLEMENTED. " +
       "Never expose API keys or credentials. Do not use em-dash characters.\n\n" +
-      "[VERIFIED RUNTIME AUDIT SNAPSHOT - READ-ONLY]\n" +
+      "[RUNTIME AUDIT SNAPSHOT - READ-ONLY. Fields outside 'declaredCapabilities' were measured at request time. " +
+      "'declaredCapabilities' is a STATIC developer declaration: classify it UNVERIFIED unless other evidence supports it.]\n" +
       JSON.stringify(snapshot, null, 2);
 
     const auditLlm = await callGeminiWithGuards({
       purpose: "specialist",
       systemPrompt: auditSystem,
       userPrompt: text,
+      traceId,
       precisionMode: true,
       maxOutputTokens: 3500
     });
 
     if (!auditLlm.ok) {
-      return c.json({ reply: `Audit belum bisa dijalankan: ${auditLlm.errorMessage}`, errorCode: auditLlm.errorCode }, 200);
+      logChatTrace({ traceId, conversationId, route: "audit_readonly", status: auditLlm.errorCode, latencyMs: Date.now() - chatStart });
+      return c.json({ traceId, reply: `Audit belum bisa dijalankan: ${auditLlm.errorMessage}`, errorCode: auditLlm.errorCode }, 200);
     }
+    logChatTrace({ traceId, conversationId, route: "audit_readonly", status: "ok", latencyMs: Date.now() - chatStart });
     return c.json({
+      traceId,
       conversationId,
       reply: auditLlm.content,
       meta: {
@@ -508,16 +601,20 @@ api.post("/chat", async (c) => {
     });
   }
 
-  // 2) Real Multi-Agent Orchestration (Parallel Aria/Ray/Kei -> Sequential Ayling -> Izumi)
+  // 2) Contract-Driven Multi-Agent Orchestration (S2/S3: capability selector max 3, runsAfter waves, Kei envelope validator)
   if (isMultiAgentWorkflowRequest(text)) {
-    const orch = await runMultiAgentOrchestration({ objective: text, readOnly: false });
+    const orch = await runContractOrchestration({ objective: text, readOnly: false, traceId, maxAgents: 3 });
+    logChatTrace({ traceId: orch.traceId, conversationId, route: "multi_agent", status: orch.ok ? "ok" : "degraded", latencyMs: Date.now() - chatStart });
     const traceSummary = orch.steps
       .map((s) => `- ${s.agentId} (${s.stage}) | ${s.executionId} | ${s.status} | ${s.latencyMs}ms`)
       .join("\n");
-    const finalReply = `${orch.finalOutput}\n\n### Jejak Orkestrasi (${orch.traceId})\n${traceSummary}`;
+    const skippedNote = orch.skipped.length ? `\n- dilewati: ${orch.skipped.join(", ")}` : "";
+    const finalReply = `${orch.finalOutput}\n\n### Jejak Orkestrasi (${orch.traceId})${orch.degraded ? " [DEGRADED]" : ""}\n${traceSummary}${skippedNote}`;
     return c.json({
       conversationId,
       reply: finalReply,
+      ...(orch.ok ? {} : { errorCode: "ORCHESTRATION_FAILED" }),
+      degraded: orch.degraded,
       traceId: orch.traceId,
       agentSteps: orch.steps.map(({ executionId, agentId, stage, status, latencyMs }) => ({
         executionId, agentId, stage, status, latencyMs
@@ -538,7 +635,10 @@ api.post("/chat", async (c) => {
     Promise.resolve(getSkillLoader().resolve(promptForContext)),
     loadRelevantDriveMemory(promptForContext),
     loadDriveTeamAgent(promptForContext).catch(() => ({ loadedAgents: [] as string[], agentPrompt: "" })),
-    history.length === 0 && process.env.DATABASE_URL ? getRecentMessages(6).catch(() => []) : Promise.resolve([])
+    // Only an EXISTING conversation gets DB history; a brand-new chat must start clean (was: last 6 msgs of any chat).
+    history.length === 0 && providedConversationId && process.env.DATABASE_URL
+      ? getRecentMessages(6, providedConversationId).catch(() => [])
+      : Promise.resolve([])
   ]);
 
   if (history.length === 0 && dbHistory.length > 0) {
@@ -575,12 +675,14 @@ ${driveMemory.content}`);
     history,
     responseMode,
     maxOutputTokens,
+    traceId,
     webSearch,
     precisionMode
   });
 
   if (!llm.ok) {
-    return c.json({ reply: `Maaf, aku belum bisa memproses pesanmu sekarang: ${llm.errorMessage}`, errorCode: llm.errorCode }, 200);
+    logChatTrace({ traceId, conversationId, route: "chat", status: llm.errorCode, latencyMs: Date.now() - chatStart });
+    return c.json({ traceId, reply: `Maaf, aku belum bisa memproses pesanmu sekarang: ${llm.errorMessage}`, errorCode: llm.errorCode }, 200);
   }
 
   if (process.env.DATABASE_URL) {
@@ -602,7 +704,9 @@ ${driveMemory.content}`);
     }).catch(() => {});
   }
 
+  logChatTrace({ traceId, conversationId, route: "chat", status: "ok", latencyMs: Date.now() - chatStart });
   return c.json({
+    traceId,
     conversationId,
     reply: llm.content,
     sources: llm.sources || [],
@@ -628,8 +732,11 @@ app.get("/manifest.json", (c) =>
 );
 
 app.onError((err, c) => {
-  console.error("[Luna App Error]", err);
-  return c.json({ error: err?.message || "Terjadi kesalahan internal pada server." }, 500);
+  const errorId = `err_${crypto.randomUUID().slice(0, 8)}`;
+  console.error("[Luna App Error]", errorId, err);
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+  // Never echo raw exception text (DB/driver/provider details) to the client in production.
+  return c.json({ error: isProd ? "Terjadi kesalahan internal pada server." : err?.message || "Terjadi kesalahan internal.", errorId }, 500);
 });
 
 export default app;
