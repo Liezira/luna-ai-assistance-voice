@@ -49,9 +49,7 @@ export async function invokeSingleSpecialist(params: {
 ${driveAgent.agentPrompt}` : ""
   ]
     .filter(Boolean)
-    .join("
-
-");
+    .join("\n\n");
 
   const baseUserPrompt = params.upstreamContext
     ? `Tugas: ${params.objective}
@@ -232,9 +230,7 @@ export async function runContractOrchestration(params: {
     const upstreamContext = completedSteps
       .map((s) => (s.status === "succeeded" ? `[${s.agentId} (${s.executionId})]:
 ${s.output}` : failureNote(s)))
-      .join("
-
-");
+      .join("\n\n");
 
     const waveResults = await Promise.all(
       wave.map((agentId) => {
@@ -281,9 +277,7 @@ ${s.output}` : failureNote(s)))
         .filter((s) => s.status === "succeeded")
         .map((s) => `### ${getAgentContract(s.agentId as LlmAgentId).name}
 ${s.output}`)
-        .join("
-
-")
+        .join("\n\n")
     : `Orkestrasi gagal: semua agen gagal. ${failureNote(completedSteps[0])}`;
 
   return {
@@ -348,9 +342,7 @@ export async function runMultiAgentOrchestration(params: {
   const stage1Context = stage1
     .map((s) => (s.status === "succeeded" ? `[${s.agentId} (${s.executionId})]:
 ${s.output}` : failureNote(s)))
-    .join("
-
-");
+    .join("\n\n");
 
   // Stage 2: Sequential synthesis by Ayling
   const aylingStep = await invokeSingleSpecialist({
