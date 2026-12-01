@@ -1,5 +1,5 @@
 import { GEMINI_API_BASE_URL } from "../llm/model-config.js";
-import { getDriveMemoryStatus, readDriveFileText, type DriveFileMeta } from "../memory/drive-memory.js";
+import { isDriveMemoryConfigured, listDriveMemoryFiles, readDriveFileText, type DriveFileMeta } from "../memory/drive-memory.js";
 
 const PROBE_CACHE_TTL_MS = 60_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
@@ -178,27 +178,35 @@ export async function probeDriveRead(params?: {
     return fetchImpl(input, { ...init, signal });
   };
 
-  const driveStatus = await getDriveMemoryStatus(timedFetch).catch((err: any) => ({
-    configured: true,
-    status: "error" as const,
-    files: [] as DriveFileMeta[],
-    error: err?.name === "TimeoutError" ? "timeout" : "Drive probe gagal."
-  }));
-
-  const nonFolders = driveStatus.files.filter((f) => f.mimeType !== "application/vnd.google-apps.folder");
-  const folders = driveStatus.files.filter((f) => f.mimeType === "application/vnd.google-apps.folder");
-
-  if (driveStatus.status !== "ready") {
+  if (!isDriveMemoryConfigured()) {
     return {
       ready: false,
-      status: driveStatus.status === "unconfigured" ? "unconfigured" : "error",
-      fileCount: nonFolders.length,
-      files: nonFolders.map((f) => f.name),
-      folders: folders.map((f) => f.name),
-      error: driveStatus.error,
+      status: "unconfigured",
+      fileCount: 0,
+      files: [],
+      folders: [],
       verifiedBy
     };
   }
+
+  let allFiles: DriveFileMeta[];
+  try {
+    allFiles = await listDriveMemoryFiles(timedFetch);
+  } catch (err: any) {
+    const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+    return {
+      ready: false,
+      status: "error",
+      fileCount: 0,
+      files: [],
+      folders: [],
+      error: timedOut ? "timeout" : "Drive probe gagal.",
+      verifiedBy
+    };
+  }
+
+  const nonFolders = allFiles.filter((f) => f.mimeType !== "application/vnd.google-apps.folder");
+  const folders = allFiles.filter((f) => f.mimeType === "application/vnd.google-apps.folder");
 
   const sampleTarget = nonFolders.find((f) => /^INDEX(\.md)?$/i.test(f.name)) || nonFolders[0];
   if (!sampleTarget) {
